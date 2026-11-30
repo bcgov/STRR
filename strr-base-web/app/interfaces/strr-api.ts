@@ -157,6 +157,6 @@ export interface ApiDocument {
 export interface ApiRegistrationTodoTaskResp {
   task: {
     type: RegistrationTodoType,
-    details?: string
+    detail?: string
   }
 }

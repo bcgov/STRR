@@ -78,7 +78,7 @@ const getRenewalToDo = async (): Promise<Todo[]> => {
     })
   }
 
-  if (hasRenewalDraft) {
+  if (hasRenewalDraft && renewalDraftId) {
     renewalTodos.push({
       id: 'todo-renewal-draft',
       title: t('todos.renewalDraft.title'),
@@ -110,7 +110,7 @@ const getRenewalToDo = async (): Promise<Todo[]> => {
     })
   }
 
-  if (hasRenewalPaymentPending) {
+  if (hasRenewalPaymentPending && renewalPaymentPendingId) {
     renewalTodos.push({
       id: 'todo-renewal-payment-pending',
       title: t('todos.renewalPayment.title'),
