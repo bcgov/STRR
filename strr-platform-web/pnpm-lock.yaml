@@ -28,6 +28,9 @@ importers:
       vue-country-flag-next:
         specifier: ^2.3.2
         version: 2.3.2(vue@3.5.45(typescript@5.9.3))
+      zod:
+        specifier: ^3.25.76
+        version: 3.25.76
     devDependencies:
       '@axe-core/playwright':
         specifier: ^4.9.1
