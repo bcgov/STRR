@@ -174,12 +174,12 @@ export default {
     error: {
       applicationSubmit: {
         renewalWindowNotOpen: {
-          title: 'Période de renouvellement non commencée',
-          content: 'La période de renouvellement de cette inscription n’a pas encore commencé. Vous pourrez la renouveler dès le début de la période de renouvellement.'
+          title: 'Renouvellement pas encore disponible',
+          content: 'Vous pourrez renouveler votre inscription dès l’ouverture de la période de renouvellement.'
         },
         renewalWindowClosed: {
           title: 'Période de renouvellement terminée',
-          content: 'La période de renouvellement de cette inscription est terminée; elle ne peut plus être renouvelée.'
+          content: 'Cette inscription ne peut plus être renouvelée.'
         }
       }
     }
