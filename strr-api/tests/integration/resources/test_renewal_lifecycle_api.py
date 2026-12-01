@@ -37,7 +37,6 @@ from tests.unit.utils.application_flow_helpers import (
 )
 from tests.unit.utils.auth_helpers import PUBLIC_USER, STRR_EXAMINER, create_header
 
-
 pytestmark = pytest.mark.usefixtures("renewal_window_open")
 
 
