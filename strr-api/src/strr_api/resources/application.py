@@ -136,8 +136,8 @@ def create_application(application_number: Optional[str] = None):
         description: >
           Validation or business rule failure (e.g. missing registrationId for renewal, or a renewal created
           or submitted before its renewal period starts, errorCode RENEWAL_WINDOW_NOT_OPEN, where a new renewal is
-          refused even as a draft; or a renewal submitted after its renewal period ends, errorCode
-          RENEWAL_WINDOW_CLOSED).
+          refused even as a draft; or a renewal created or submitted after its renewal period ends, errorCode
+          RENEWAL_WINDOW_CLOSED, likewise even as a draft).
       401:
         description: Unauthorized.
       404:
@@ -218,8 +218,8 @@ def create_application(application_number: Optional[str] = None):
                     http_status=HTTPStatus.BAD_REQUEST,
                     error_code="RENEWAL_WINDOW_NOT_OPEN",
                 )
-            # Nor can a renewal be submitted after its window closes
-            if renewal_window.is_closed and not is_draft:
+            # The same applies after the window closes
+            if renewal_window.is_closed and (application is None or not is_draft):
                 return error_response(
                     message=ErrorMessage.RENEWAL_WINDOW_CLOSED.value,
                     http_status=HTTPStatus.BAD_REQUEST,
