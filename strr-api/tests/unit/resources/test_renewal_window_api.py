@@ -1,0 +1,119 @@
+"""Creating and submitting renewals outside the renewal window."""
+
+import json
+import os
+from datetime import timedelta
+from http import HTTPStatus
+from unittest.mock import patch
+
+import pytest
+
+from strr_api.models import Application
+from tests.integration.application_seed import host_renewal_application_json
+from tests.shared_test_constants import MOCK_INVOICE_RESPONSE
+
+MOCKS = os.path.join(os.path.dirname(os.path.realpath(__file__)), "../../mocks/json")
+HOST_REGISTRATION = os.path.join(MOCKS, "host_registration.json")
+
+
+@patch("strr_api.services.strr_pay.create_invoice", return_value=MOCK_INVOICE_RESPONSE)
+def test_new_renewal_draft_is_refused_before_window(mock_invoice, client, renewal_headers, make_registration):
+    with open(HOST_REGISTRATION) as f:
+        base_json = json.load(f)
+    registration = make_registration(200)
+    payload = host_renewal_application_json(registration.id, base_json=base_json)
+
+    rv = client.post("/applications", json=payload, headers={**renewal_headers, "isDraft": True})
+
+    assert rv.status_code == HTTPStatus.BAD_REQUEST
+    assert rv.json["errorCode"] == "RENEWAL_WINDOW_NOT_OPEN"
+    mock_invoice.assert_not_called()
+    assert Application.query.filter_by(registration_id=registration.id).count() == 0
+
+
+@patch("strr_api.services.strr_pay.create_invoice", return_value=MOCK_INVOICE_RESPONSE)
+def test_existing_early_draft_can_be_saved_but_not_submitted(mock_invoice, client, renewal_headers, make_registration):
+    with open(HOST_REGISTRATION) as f:
+        base_json = json.load(f)
+    registration = make_registration(20)  # window open: the draft can be created
+    payload = host_renewal_application_json(registration.id, base_json=base_json)
+    rv = client.post("/applications", json=payload, headers={**renewal_headers, "isDraft": True})
+    assert rv.status_code == HTTPStatus.OK
+    number = rv.json["header"]["applicationNumber"]
+
+    registration.expiry_date = registration.expiry_date + timedelta(days=180)  # the window is now in the future
+    registration.save()
+    saved = client.put(f"/applications/{number}", json=payload, headers={**renewal_headers, "isDraft": True})
+    assert saved.status_code == HTTPStatus.OK
+
+    before = Application.find_by_application_number(number).application_date
+    rv = client.put(f"/applications/{number}", json=payload, headers=renewal_headers)
+
+    assert rv.status_code == HTTPStatus.BAD_REQUEST
+    assert rv.json["errorCode"] == "RENEWAL_WINDOW_NOT_OPEN"
+    mock_invoice.assert_not_called()
+    application = Application.find_by_application_number(number)
+    assert application.status == Application.Status.DRAFT
+    assert application.application_date == before
+
+    registration.expiry_date = registration.expiry_date - timedelta(days=180)
+    registration.save()
+    rv = client.put(f"/applications/{number}", json=payload, headers=renewal_headers)
+    assert rv.status_code == HTTPStatus.OK
+    mock_invoice.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "registration_type, mock_file, days_to_expiry, is_open",
+    [
+        ("HOST", "host_registration.json", 50, False),
+        ("PLATFORM", "platform_registration.json", 50, False),
+        ("STRATA_HOTEL", "strata_hotel_registration.json", 70, False),
+        ("HOST", "host_registration.json", 30, True),
+        ("PLATFORM", "platform_registration.json", 30, True),
+        ("STRATA_HOTEL", "strata_hotel_registration.json", 50, True),
+    ],
+)
+@patch("strr_api.services.strr_pay.create_invoice", return_value=MOCK_INVOICE_RESPONSE)
+def test_submit_without_draft_is_accepted_only_in_window(
+    mock_invoice, client, renewal_headers, make_registration, registration_type, mock_file, days_to_expiry, is_open
+):
+    with open(os.path.join(MOCKS, mock_file)) as f:
+        base_json = json.load(f)
+    registration = make_registration(days_to_expiry, registration_type)
+    payload = host_renewal_application_json(registration.id, base_json=base_json)
+
+    rv = client.post("/applications", json=payload, headers=renewal_headers)
+
+    assert rv.status_code == (HTTPStatus.OK if is_open else HTTPStatus.BAD_REQUEST)
+    if not is_open:
+        assert rv.json["errorCode"] == "RENEWAL_WINDOW_NOT_OPEN"
+    assert mock_invoice.call_count == int(is_open)
+    assert Application.query.filter_by(registration_id=registration.id).count() == int(is_open)
+
+
+@pytest.mark.parametrize(
+    "days_to_expiry, is_draft, accepted",
+    [
+        (-(3 * 365 + 10), False, False),  # window closed: submit refused
+        (-(3 * 365 + 10), True, True),  # window closed: a draft can still be saved
+        (-(3 * 365 - 10), False, True),  # window still open
+    ],
+)
+@patch("strr_api.services.strr_pay.create_invoice", return_value=MOCK_INVOICE_RESPONSE)
+def test_submit_is_refused_after_window_closes(
+    mock_invoice, client, renewal_headers, make_registration, days_to_expiry, is_draft, accepted
+):
+    with open(HOST_REGISTRATION) as f:
+        base_json = json.load(f)
+    registration = make_registration(days_to_expiry)
+    payload = host_renewal_application_json(registration.id, base_json=base_json)
+    request_headers = {**renewal_headers, "isDraft": True} if is_draft else renewal_headers
+
+    rv = client.post("/applications", json=payload, headers=request_headers)
+
+    assert rv.status_code == (HTTPStatus.OK if accepted else HTTPStatus.BAD_REQUEST)
+    if not accepted:
+        assert rv.json["errorCode"] == "RENEWAL_WINDOW_CLOSED"
+        assert Application.query.filter_by(registration_id=registration.id).count() == 0
+    assert mock_invoice.call_count == int(accepted and not is_draft)

@@ -81,6 +81,7 @@ from strr_api.services.application_service import (
     APPLICATION_UNPAID_STATES,
 )
 from strr_api.services.examiner_note_service import ExaminerNoteNotAllowedException, ExaminerNoteService
+from strr_api.utils.renewal_window import RenewalWindow
 from strr_api.validators.DocumentUploadValidator import limit_document_upload_size, validate_document_upload
 from strr_api.validators.RegistrationRequestValidator import validate_request
 
@@ -132,7 +133,11 @@ def create_application(application_number: Optional[str] = None):
       200:
         description: Application created or updated; JSON body is serialized application.
       400:
-        description: Validation or business rule failure (e.g. missing registrationId for renewal).
+        description: >
+          Validation or business rule failure (e.g. missing registrationId for renewal, or a renewal created
+          or submitted before its renewal period starts, errorCode RENEWAL_WINDOW_NOT_OPEN, where a new renewal is
+          refused even as a draft; or a renewal submitted after its renewal period ends, errorCode
+          RENEWAL_WINDOW_CLOSED).
       401:
         description: Unauthorized.
       404:
@@ -202,6 +207,23 @@ def create_application(application_number: Optional[str] = None):
                 return error_response(
                     message=ErrorMessage.REGISTRATION_RENEWAL_NOT_ALLOWED.value,
                     http_status=HTTPStatus.BAD_REQUEST,
+                )
+
+            renewal_window = RenewalWindow.for_registration(registration)
+            # A new renewal can't be started before its window opens, even as a draft; an existing draft can't be
+            # submitted before then either
+            if renewal_window.is_not_yet_open and (application is None or not is_draft):
+                return error_response(
+                    message=ErrorMessage.RENEWAL_WINDOW_NOT_OPEN.value,
+                    http_status=HTTPStatus.BAD_REQUEST,
+                    error_code="RENEWAL_WINDOW_NOT_OPEN",
+                )
+            # Nor can a renewal be submitted after its window closes
+            if renewal_window.is_closed and not is_draft:
+                return error_response(
+                    message=ErrorMessage.RENEWAL_WINDOW_CLOSED.value,
+                    http_status=HTTPStatus.BAD_REQUEST,
+                    error_code="RENEWAL_WINDOW_CLOSED",
                 )
 
             if application is None:

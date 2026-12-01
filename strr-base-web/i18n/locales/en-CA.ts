@@ -340,6 +340,14 @@ export default {
           title: 'Renewal Already in Progress',
           content: 'A renewal application is already in progress for this registration. Go to your dashboard and continue it. If it has already been submitted, wait until it reaches a final decision before starting another renewal.'
         },
+        renewalWindowNotOpen: {
+          title: 'Renewal Period Not Started',
+          content: 'The renewal period for this registration has not started yet. You can renew it once the renewal period starts.'
+        },
+        renewalWindowClosed: {
+          title: 'Renewal Period Ended',
+          content: 'The renewal period for this registration has ended, so it can no longer be renewed.'
+        },
         badRequest: {
           title: 'Invalid Request',
           content: 'There was an issue with the information submitted. Please review your input and try again.'
