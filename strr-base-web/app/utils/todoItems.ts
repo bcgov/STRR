@@ -153,10 +153,11 @@ export const getTodoRegistration = async (regId: number) => {
   const renewalDraftTask = tasksByType.get(RegistrationTodoType.REGISTRATION_RENEWAL_DRAFT)?.task
   const renewalPaymentTask = tasksByType.get(RegistrationTodoType.REGISTRATION_RENEWAL_PAYMENT_PENDING)?.task
 
+  // A draft or payment to-do is only usable with its application number, so one without it doesn't count
   return {
     hasRenewalTodo: tasksByType.has(RegistrationTodoType.REGISTRATION_RENEWAL),
-    hasRenewalDraft: !!renewalDraftTask,
-    hasRenewalPaymentPending: !!renewalPaymentTask,
+    hasRenewalDraft: !!renewalDraftTask?.detail,
+    hasRenewalPaymentPending: !!renewalPaymentTask?.detail,
     renewalDraftId: renewalDraftTask?.detail ?? null,
     renewalPaymentPendingId: renewalPaymentTask?.detail ?? null
   }
