@@ -153,7 +153,9 @@ export const getTodoRegistration = async (regId: number) => {
   const renewalDraftTask = tasksByType.get(RegistrationTodoType.REGISTRATION_RENEWAL_DRAFT)?.task
   const renewalPaymentTask = tasksByType.get(RegistrationTodoType.REGISTRATION_RENEWAL_PAYMENT_PENDING)?.task
 
-  // A draft or payment to-do is only usable with its application number, so one without it doesn't count
+  // A draft or payment to-do is only usable with its application number, so one without it doesn't count.
+  // This shouldn't happen: application_number is required on Application, so the API always sends it in `detail`.
+  // The check is only a safeguard.
   return {
     hasRenewalTodo: tasksByType.has(RegistrationTodoType.REGISTRATION_RENEWAL),
     hasRenewalDraft: !!renewalDraftTask?.detail,
