@@ -48,6 +48,8 @@ mockNuxtImport('useAsyncData', () => {
   })
 })
 
+const WINDOW_STARTED = { startDate: '2026-01-01', hasStarted: true }
+
 const createRegistration = (overrides: Record<string, any> = {}) => {
   const baseRegistration = {
     id: 308,
@@ -225,7 +227,10 @@ describe('Dashboard Registrations Table', () => {
 
     it('shows Renew and View together for an expiring-soon registration', async () => {
       asyncDataMocks['host-registrations-list'] = {
-        registrations: [createRegistration({ expiryDate: daysFromNowIso(20) })],
+        registrations: [createRegistration({
+          expiryDate: daysFromNowIso(20),
+          renewalWindow: WINDOW_STARTED
+        })],
         total: 1
       }
 
@@ -296,9 +301,12 @@ describe('Dashboard Registrations Table', () => {
       expect(wrapper.find('tbody tr td:nth-child(2)').text()).toBe('Expired')
     })
 
-    it('shows "Expiring soon" in the status column for a host registration expiring within 40 days', async () => {
+    it('shows "Expiring soon" in the status column when the renewal window has started', async () => {
       asyncDataMocks['host-registrations-list'] = {
-        registrations: [createRegistration({ expiryDate: daysFromNowIso(20) })],
+        registrations: [createRegistration({
+          expiryDate: daysFromNowIso(20),
+          renewalWindow: WINDOW_STARTED
+        })],
         total: 1
       }
 
@@ -332,7 +340,8 @@ describe('Dashboard Registrations Table', () => {
         }),
         createRegistration({
           registrationNumber: 'HEXPIRING002',
-          expiryDate: daysFromNowIso(20)
+          expiryDate: daysFromNowIso(20),
+          renewalWindow: WINDOW_STARTED
         })
       ],
       total: 2

@@ -39,4 +39,13 @@ describe('getTodoRegistration renewal to-dos', () => {
       renewalPaymentPendingId: null
     })
   })
+
+  it('returns the renewal window from /todos, if the API sends one', async () => {
+    const renewalWindow = { startDate: '2027-01-15', hasStarted: false }
+    getRegistrationToDos.mockResolvedValueOnce({ todos: [], renewalWindow })
+    getRegistrationToDos.mockResolvedValueOnce({ todos: [] })
+
+    expect((await getTodoRegistration(7)).renewalWindow).toEqual(renewalWindow)
+    expect((await getTodoRegistration(7)).renewalWindow).toBeUndefined()
+  })
 })

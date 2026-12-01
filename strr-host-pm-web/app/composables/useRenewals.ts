@@ -161,7 +161,8 @@ export const useRenewals = () => {
             hasRenewalDraft: todoInfo.hasRenewalDraft,
             hasRenewalPaymentPending: todoInfo.hasRenewalPaymentPending,
             renewalDraftId: todoInfo.renewalDraftId,
-            renewalPaymentPendingId: todoInfo.renewalPaymentPendingId
+            renewalPaymentPendingId: todoInfo.renewalPaymentPendingId,
+            renewalWindow: todoInfo.renewalWindow
           } as T & RenewalTodoDetails
         } catch {
           return {
