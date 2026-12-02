@@ -139,7 +139,7 @@ export const getTodoApplication = (
 
 export const getTodoRegistration = async (regId: number) => {
   const { getRegistrationToDos } = useStrrApi()
-  const { todos } = await getRegistrationToDos(regId)
+  const { todos, renewalWindow } = await getRegistrationToDos(regId)
 
   // Single-pass Map indexing for O(N) lookup efficiency
   const tasksByType = new Map<RegistrationTodoType, ApiRegistrationTodoTaskResp>()
@@ -153,12 +153,16 @@ export const getTodoRegistration = async (regId: number) => {
   const renewalDraftTask = tasksByType.get(RegistrationTodoType.REGISTRATION_RENEWAL_DRAFT)?.task
   const renewalPaymentTask = tasksByType.get(RegistrationTodoType.REGISTRATION_RENEWAL_PAYMENT_PENDING)?.task
 
+  // A draft or payment to-do is only usable with its application number, so one without it doesn't count.
+  // This shouldn't happen: application_number is required on Application, so the API always sends it in `detail`.
+  // The check is only a safeguard.
   return {
     hasRenewalTodo: tasksByType.has(RegistrationTodoType.REGISTRATION_RENEWAL),
-    hasRenewalDraft: !!renewalDraftTask,
-    hasRenewalPaymentPending: !!renewalPaymentTask,
+    hasRenewalDraft: !!renewalDraftTask?.detail,
+    hasRenewalPaymentPending: !!renewalPaymentTask?.detail,
     renewalDraftId: renewalDraftTask?.detail ?? null,
-    renewalPaymentPendingId: renewalPaymentTask?.detail ?? null
+    renewalPaymentPendingId: renewalPaymentTask?.detail ?? null,
+    renewalWindow
   }
 }
 

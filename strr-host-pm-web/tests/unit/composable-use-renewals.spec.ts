@@ -278,6 +278,14 @@ describe('Renewal Helper Functions', () => {
     expect(result[1]!.renewalDraftId).toBe('draft-99')
   })
 
+  it('fetchRegistrationsWithRenewalTodos - includes the renewal window', async () => {
+    const renewalWindow = { startDate: '2027-01-15', hasStarted: false }
+    mockGetTodoRegistration.mockResolvedValue({ ...emptyTodoRegistration, renewalWindow })
+    const { fetchRegistrationsWithRenewalTodos } = useRenewals()
+    const result = await fetchRegistrationsWithRenewalTodos([{ id: 1 }])
+    expect(result[0]!.renewalWindow).toEqual(renewalWindow)
+  })
+
   it('fetchRegistrationsWithRenewalTodos - returns empty array for empty input', async () => {
     const { fetchRegistrationsWithRenewalTodos } = useRenewals()
     expect(await fetchRegistrationsWithRenewalTodos([])).toEqual([])

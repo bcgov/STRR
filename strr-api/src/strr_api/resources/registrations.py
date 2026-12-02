@@ -39,11 +39,9 @@ This module provides a simple flask blueprint with a single 'home' route that re
 
 import logging
 import traceback
-from datetime import datetime, timedelta
 from http import HTTPStatus
 from io import BytesIO
 
-from dateutil.relativedelta import relativedelta
 from flasgger import swag_from
 from flask import Blueprint, current_app, g, jsonify, request, send_file
 from flask_cors import cross_origin
@@ -83,18 +81,13 @@ from strr_api.services.registration_service import (
     REGISTRATION_STATES_STAFF_ACTION,
     REGISTRATION_STATES_STAFF_ASSIGNABLE,
 )
+from strr_api.utils.renewal_window import RenewalWindow
 from strr_api.utils.user_context import UserContext
 from strr_api.validators.DocumentUploadValidator import limit_document_upload_size, validate_document_upload
 
 logger = logging.getLogger("api")
 bp = Blueprint("registrations", __name__)
 
-# Days before expiry when renewal todos should appear
-DAYS_BEFORE_EXPIRY_BY_TYPE = {
-    RegistrationType.STRATA_HOTEL.value: 60,
-    RegistrationType.HOST.value: 40,
-    RegistrationType.PLATFORM.value: 40,
-}
 VALID_REGISTRATION_SORT_FIELDS = ["id", "registration_number", "start_date", "expiry_date", "status"]
 
 
@@ -706,22 +699,13 @@ def get_todos(registration_id):
             raise AuthException()
 
         todos = []
+        renewal_window = RenewalWindow.for_registration(registration)
 
         if registration.noc_status == RegistrationNocStatus.NOC_PENDING:
             todos.append({"task": {"type": "NOC_PENDING"}})
 
         if registration.status in [RegistrationStatus.ACTIVE, RegistrationStatus.EXPIRED]:
-            # Get the current time in UTC
-            current_time_utc = datetime.utcnow()
-            registration_expiry_datetime = registration.expiry_date
-
-            # Window in which todos should appear
-            days_before_expiry = DAYS_BEFORE_EXPIRY_BY_TYPE.get(registration.registration_type, 40)
-            threshold_datetime_start = registration_expiry_datetime - timedelta(days=days_before_expiry)
-            threshold_datetime_end = registration_expiry_datetime + relativedelta(years=3)
-            recent_submission_threshold = current_time_utc - relativedelta(years=1) + timedelta(days=days_before_expiry)
-
-            if threshold_datetime_start.date() <= current_time_utc.date() <= threshold_datetime_end.date():
+            if renewal_window.is_open:
                 renewal_application = (
                     Application.query.filter(
                         Application.registration_id == registration.id,
@@ -736,25 +720,15 @@ def get_todos(registration_id):
                 )
 
                 if renewal_application:
-                    if renewal_application.status == Application.Status.PAYMENT_DUE.value:
-                        todos.append(
-                            {
-                                "task": {
-                                    "type": "REGISTRATION_RENEWAL_PAYMENT_PENDING",
-                                    "detail": renewal_application.application_number,
-                                }
-                            }
-                        )
-                    else:
-                        todos.append(
-                            {
-                                "task": {
-                                    "type": "REGISTRATION_RENEWAL_DRAFT",
-                                    "detail": renewal_application.application_number,
-                                }
-                            }
-                        )
+                    is_payment_due = renewal_application.status == Application.Status.PAYMENT_DUE.value
+                    todo_type = (
+                        "REGISTRATION_RENEWAL_PAYMENT_PENDING" if is_payment_due else "REGISTRATION_RENEWAL_DRAFT"
+                    )
+                    todos.append({"task": {"type": todo_type, "detail": renewal_application.application_number}})
                 else:
+                    # Renew is hidden once a renewal has been submitted in this window. A declined renewal doesn't
+                    # count, so the host can renew again; create_application's 409 check also accepts a new renewal
+                    # after a declined one, because APPLICATION_TERMINAL_STATES includes both declined statuses.
                     submitted_renewal_application = (
                         Application.query.filter(
                             Application.registration_id == registration.id,
@@ -763,9 +737,11 @@ def get_todos(registration_id):
                                 [
                                     Application.Status.DRAFT.value,
                                     Application.Status.PAYMENT_DUE.value,
+                                    Application.Status.DECLINED.value,
+                                    Application.Status.PROVISIONALLY_DECLINED.value,
                                 ]
                             ),
-                            Application.application_date >= recent_submission_threshold,
+                            Application.application_date >= renewal_window.start_utc,
                         )
                         .order_by(Application.application_date.desc())
                         .first()
@@ -774,7 +750,13 @@ def get_todos(registration_id):
                     if not submitted_renewal_application:
                         todos.append({"task": {"type": "REGISTRATION_RENEWAL"}})
 
-        return {"todos": todos}, HTTPStatus.OK
+        return {
+            "todos": todos,
+            "renewalWindow": {
+                "startDate": renewal_window.start_date.isoformat(),
+                "hasStarted": not renewal_window.is_not_yet_open,
+            },
+        }, HTTPStatus.OK
     except AuthException as auth_exception:
         return exception_response(auth_exception)
     except Exception as exception:

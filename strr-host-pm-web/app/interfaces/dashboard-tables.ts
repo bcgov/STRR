@@ -59,6 +59,7 @@ export interface RenewalTodoDetails {
   hasRenewalPaymentPending?: boolean
   renewalDraftId?: string | null
   renewalPaymentPendingId?: string | null
+  renewalWindow?: ApiRenewalWindow
 }
 
 export interface RegistrationRecordWithTodos extends RegistrationRecord, RenewalTodoDetails {}
