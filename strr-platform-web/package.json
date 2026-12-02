@@ -53,7 +53,8 @@
     "@daxiom/nuxt-core-layer-test": "^0.0.29",
     "country-codes-list": "^2.0.0",
     "nuxt": "4.6.4",
-    "vue-country-flag-next": "^2.3.2"
+    "vue-country-flag-next": "^2.3.2",
+    "zod": "^3.25.76"
   },
   "packageManager": "pnpm@11.9.0"
 }
