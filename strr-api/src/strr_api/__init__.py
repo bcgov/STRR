@@ -56,7 +56,10 @@ from .resources import register_endpoints
 from .services import strr_pay
 from .translations import babel
 
-logging.config.fileConfig(fname=os.path.join(os.path.abspath(os.path.dirname(__file__)), "logging.conf"))
+# keep loggers created before this (e.g. alembic's), so migration logs are not silenced
+logging.config.fileConfig(
+    fname=os.path.join(os.path.abspath(os.path.dirname(__file__)), "logging.conf"), disable_existing_loggers=False
+)
 coloredlogs.install()
 install_log_injection_filter()
 logger = logging.getLogger("api")
