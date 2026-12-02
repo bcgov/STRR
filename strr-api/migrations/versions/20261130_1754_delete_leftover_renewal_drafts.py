@@ -4,12 +4,12 @@ Deletes the renewal drafts exported at 2026-11-30 17:18:29.309715+00, and the ro
 saved before their registration's renewal window opened. They are leftovers from renewals that have since been
 completed. Before this migration, they and every row referencing them were exported to CSV.
 
-The drafts were exported from Production, and the migration only runs there: in any other database it logs that
-it was skipped and changes nothing. Production is recognised by the Cloud SQL instance in DATABASE_UNIX_SOCKET,
-which the migration job sets. As a second safeguard, a draft is only deleted if its id and application number both
-match an exported draft. It must also still be a renewal draft, saved before its registration's renewal window and
-not since the export, so the export is a copy of everything deleted. Deleting interactions also deletes their
-recipients (ON DELETE CASCADE).
+The drafts were exported from Production, and the migration only runs there: in any other database it prints that
+it was skipped and changes nothing. Production is recognised by the Cloud SQL instance that the migration job
+connects to, in CLOUDSQL_INSTANCE_CONNECTION_NAME (IAM connector) or DATABASE_UNIX_SOCKET (older setup). As a
+second safeguard, a draft is only deleted if its id and application number both match an exported draft. It must
+also still be a renewal draft, saved before its registration's renewal window and not since the export, so the
+export is a copy of everything deleted. Deleting interactions also deletes their recipients (ON DELETE CASCADE).
 
 Revision ID: e72d041c55bd
 Revises: 6c8d9e0f1a2b
@@ -17,7 +17,6 @@ Create Date: 2026-11-30 17:54:23.000000
 
 """
 
-import logging
 import os
 
 import sqlalchemy as sa
@@ -29,11 +28,9 @@ down_revision = "6c8d9e0f1a2b"
 branch_labels = None
 depends_on = None
 
-logger = logging.getLogger("alembic.runtime.migration")
-
 EXPORTED_AT = "2026-11-30 17:18:29.309715+00"
 
-# The Production migration job connects through /cloudsql/<this instance>
+# The Production Cloud SQL instance, as the migration job names it
 PRODUCTION_INSTANCE = "bcrbk9-prod:northamerica-northeast1:strr-db-prod"
 
 # Tables with an application_id that references the drafts, in delete order
@@ -1696,23 +1693,30 @@ def delete_leftover_drafts(connection, drafts, exported_at) -> dict:
 
 def is_production() -> bool:
     """Return True if the migration is running against the Production database."""
+    # The job connects through either the Cloud SQL IAM connector or the older Unix socket; accept both
+    if os.getenv("CLOUDSQL_INSTANCE_CONNECTION_NAME", "").strip() == PRODUCTION_INSTANCE:
+        return True
     socket = os.getenv("DATABASE_UNIX_SOCKET", "")
     return socket.rstrip("/").endswith(f"/cloudsql/{PRODUCTION_INSTANCE}")
 
 
 def upgrade():
+    # print, not logging: the migration job's logs only show stdout
     if not is_production():
-        logger.info(
-            "REGBACKLOG-494: skipped, not Production (DATABASE_UNIX_SOCKET=%r); no drafts deleted",
-            os.getenv("DATABASE_UNIX_SOCKET"),
+        print(
+            "REGBACKLOG-494: skipped, not Production "
+            f"(DATABASE_UNIX_SOCKET={os.getenv('DATABASE_UNIX_SOCKET')!r}, "
+            f"CLOUDSQL_INSTANCE_CONNECTION_NAME={os.getenv('CLOUDSQL_INSTANCE_CONNECTION_NAME')!r}); "
+            "no drafts deleted",
+            flush=True,
         )
         return
     deleted = delete_leftover_drafts(op.get_bind(), LEFTOVER_DRAFTS, EXPORTED_AT)
-    logger.info(
-        "REGBACKLOG-494: deleted %s of %s exported leftover renewal drafts; related rows deleted: %s",
-        deleted["application"],
-        len(LEFTOVER_DRAFTS),
-        {table: count for table, count in deleted.items() if table != "application"},
+    related = {table: count for table, count in deleted.items() if table != "application"}
+    print(
+        f"REGBACKLOG-494: deleted {deleted['application']} of {len(LEFTOVER_DRAFTS)} exported leftover renewal "
+        f"drafts; related rows deleted: {related}",
+        flush=True,
     )
 
 
