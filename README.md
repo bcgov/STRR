@@ -38,7 +38,7 @@ Each project below is independent. `cd` into it before running any command.
 | pnpm | pinned per app via the `packageManager` field | package manager for all web apps |
 | Python | `^3.12.2` per `pyproject.toml`; `strr-api/.python-version` pins `3.13.1` | for `strr-api`, `queue_services/`, `jobs/` |
 | Poetry | latest | Python dependency management |
-| PostgreSQL | 13+ (PostGIS extension used) | for `strr-api`; not provisioned by the repo — install locally or run a `postgis/postgis` container |
+| PostgreSQL | 18 (`pg_trgm` extension used) | for `strr-api`; not provisioned by the repo — install locally or run a `postgres:18-alpine` container |
 | Docker | latest | for building service images (`Dockerfile` per app); there is no one-command full-stack launcher |
 | `gh` CLI | latest | used by the fork-based contribution workflow |
 

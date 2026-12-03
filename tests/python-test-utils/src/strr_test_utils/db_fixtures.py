@@ -11,6 +11,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import scoped_session, sessionmaker
 from testcontainers.postgres import PostgresContainer
 
+POSTGRES_IMAGE = "postgres:18-alpine"
+
 
 def find_repo_root(start_path: Path) -> Optional[Path]:
     """Recursively finds the repository root by looking for the 'jobs' directory."""
@@ -67,7 +69,7 @@ def postgres_container(request):
     if not needed_by_test:
         return None
 
-    with PostgresContainer("postgres:16-alpine") as postgres:
+    with PostgresContainer(POSTGRES_IMAGE) as postgres:
         os.environ["DATABASE_URL"] = postgres.get_connection_url()
         yield postgres
 
@@ -127,7 +129,9 @@ def app(db_engine, package_info):
         if hasattr(app_mod, "create_app"):
             TestConfig = getattr(cfg_mod, "TestConfig")
             # Update the config with our container URL
-            TestConfig.SQLALCHEMY_DATABASE_URI = str(db_engine.url)
+            TestConfig.SQLALCHEMY_DATABASE_URI = db_engine.url.render_as_string(
+                hide_password=False
+            )
 
             _app = app_mod.create_app(TestConfig)
             with _app.app_context():

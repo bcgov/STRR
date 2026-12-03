@@ -35,10 +35,21 @@
 
 import pytest
 
+from batch_permit_validator.config import TestConfig
+from batch_permit_validator.job import create_app
+
 # pylint: disable=invalid-name
 pytest_plugins = [
     "strr_test_utils.utils_fixtures",
-    "tests.fixtures.utils_fixtures",
-    "tests.fixtures.db_fixtures",
-    "tests.fixtures.redis_fixtures",
+    "strr_test_utils.db_fixtures",
+    "strr_test_utils.redis_fixtures",
 ]
+
+
+@pytest.fixture(scope="session")
+def app(db_engine):
+    """Flask app bound to the migrated test DB from strr_test_utils.db_fixtures."""
+    TestConfig.SQLALCHEMY_DATABASE_URI = db_engine.url.render_as_string(hide_password=False)
+    _app = create_app(TestConfig)
+    with _app.app_context():
+        yield _app
