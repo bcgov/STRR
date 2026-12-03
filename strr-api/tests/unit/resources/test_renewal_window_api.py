@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import pytest
 
+from strr_api.enums.enum import ApplicationType, ErrorMessage
 from strr_api.models import Application
 from tests.integration.application_seed import host_renewal_application_json
 from tests.shared_test_constants import MOCK_INVOICE_RESPONSE
@@ -29,6 +30,29 @@ def test_new_renewal_draft_is_refused_before_window(mock_invoice, client, renewa
     assert rv.json["errorCode"] == "RENEWAL_WINDOW_NOT_OPEN"
     mock_invoice.assert_not_called()
     assert Application.query.filter_by(registration_id=registration.id).count() == 0
+
+
+@pytest.mark.parametrize("days_to_expiry", [200, -(3 * 365 + 60)])  # before the window opens; after it closes
+@pytest.mark.parametrize("method", ["post", "put"])
+def test_regular_draft_cannot_become_renewal_outside_window(
+    client, renewal_headers, make_registration, days_to_expiry, method
+):
+    with open(HOST_REGISTRATION) as f:
+        base_json = json.load(f)
+    draft_headers = {**renewal_headers, "isDraft": True}
+    rv = client.post("/applications", json=base_json, headers=draft_headers)
+    assert rv.status_code == HTTPStatus.OK
+    number = rv.json["header"]["applicationNumber"]
+    registration = make_registration(days_to_expiry)
+    payload = host_renewal_application_json(registration.id, base_json=base_json)
+
+    rv = getattr(client, method)(f"/applications/{number}", json=payload, headers=draft_headers)
+
+    assert rv.status_code == HTTPStatus.BAD_REQUEST
+    assert rv.json["message"] == ErrorMessage.REGISTRATION_ID_MISMATCH.value
+    application = Application.find_by_application_number(number)
+    assert application.type == ApplicationType.REGISTRATION.value
+    assert application.registration_id is None
 
 
 @pytest.mark.parametrize(

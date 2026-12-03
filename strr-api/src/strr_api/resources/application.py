@@ -191,7 +191,9 @@ def create_application(application_number: Optional[str] = None):
                     http_status=HTTPStatus.BAD_REQUEST,
                 )
 
-            if request.method == "PUT" and existing_registration_id != registration_id:
+            # An existing application must already be a renewal of this registration, whether it's saved by PUT or
+            # POST; otherwise a regular draft could be turned into a renewal past the window and in-progress checks
+            if application is not None and existing_registration_id != registration_id:
                 return error_response(
                     message=ErrorMessage.REGISTRATION_ID_MISMATCH.value,
                     http_status=HTTPStatus.BAD_REQUEST,
