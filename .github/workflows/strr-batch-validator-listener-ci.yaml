@@ -14,7 +14,7 @@ defaults:
 
 jobs:
   batch-permit-listener-ci:
-    uses: bcgov/bcregistry-sre/.github/workflows/backend-ci.yaml@e174092b408449f6bcb8a4d756c295cd72786faf # main
+    uses: bcgov/bcregistry-sre/.github/workflows/backend-ci.yaml@9085d49fec86b48c76f3fc088ee447056594aea9 # main
     with:
       app_name: "batch-permit-listener"
       working_directory: "./queue_services/batch-permit-validator"
