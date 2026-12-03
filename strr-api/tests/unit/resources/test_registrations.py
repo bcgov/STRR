@@ -2915,6 +2915,66 @@ def test_search_registrations_review_renew_includes_registration_with_filed_rene
         assert registrations.get("registrations")[0].get("registrationNumber") == registration_number
 
 
+@pytest.mark.parametrize(
+    "newer_renewal_status",
+    [Application.Status.DRAFT.value, Application.Status.AUTO_APPROVED.value],
+)
+@patch("strr_api.services.strr_pay.create_invoice", return_value=MOCK_INVOICE_RESPONSE)
+def test_search_registrations_review_renew_keeps_older_provisional_renewal_after_newer_renewal(
+    mock_create_invoice, session, client, jwt, newer_renewal_status
+):
+    """Test that reviewRenew=true still returns a registration whose older renewal awaits review after a newer one."""
+    from nanoid import generate
+
+    with open(CREATE_HOST_REGISTRATION_REQUEST) as f:
+        json_data = json.load(f)
+    headers = create_header(jwt, [PUBLIC_USER], "Account-Id")
+    headers["Account-Id"] = ACCOUNT_ID
+    rv = client.post("/applications", json=json_data, headers=headers)
+    assert HTTPStatus.OK == rv.status_code
+    application_number = rv.json.get("header").get("applicationNumber")
+
+    application = Application.find_by_application_number(application_number=application_number)
+    application.payment_status = PaymentStatus.COMPLETED.value
+    application.status = Application.Status.FULL_REVIEW
+    application.save()
+
+    staff_headers = create_header(jwt, [STRR_EXAMINER], "Account-Id")
+    rv = client.put(f"/applications/{application_number}/assign", headers=staff_headers)
+    assert HTTPStatus.OK == rv.status_code
+    status_update_request = {"status": Application.Status.FULL_REVIEW_APPROVED}
+    rv = client.put(f"/applications/{application_number}/status", json=status_update_request, headers=staff_headers)
+    assert HTTPStatus.OK == rv.status_code
+    registration_number = rv.json.get("header").get("registrationNumber")
+    registration = Registration.query.filter_by(registration_number=registration_number).one_or_none()
+    registration.decider_id = None
+    registration.save()
+
+    # Last year's renewal still awaits examination, and this year's renewal comes after it.
+    session.refresh(application)
+    for offset, status in ((1, Application.Status.PROVISIONAL_REVIEW.value), (2, newer_renewal_status)):
+        session.add(
+            Application(
+                application_json=application.application_json,
+                application_number=generate(alphabet="0123456789", size=14),
+                type=ApplicationType.RENEWAL.value,
+                registration_type=application.registration_type,
+                status=status,
+                registration_id=registration.id,
+                application_date=application.application_date + timedelta(days=offset * 365),
+            )
+        )
+    session.commit()
+
+    rv = client.get(
+        f"/registrations/search?reviewRenew=true&recordNumber={registration_number}&status={RegistrationStatus.ACTIVE.value}",
+        headers=staff_headers,
+    )
+    assert rv.status_code == HTTPStatus.OK
+    registrations = rv.json.get("registrations")
+    assert [r.get("registrationNumber") for r in registrations] == [registration_number]
+
+
 @patch("strr_api.services.strr_pay.create_invoice", return_value=MOCK_INVOICE_RESPONSE)
 def test_search_registrations_review_renew_excludes_registration_without_renewal(
     mock_create_invoice, session, client, jwt

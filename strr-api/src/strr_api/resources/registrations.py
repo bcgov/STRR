@@ -1241,7 +1241,7 @@ def search_registrations():
       - in: query
         name: reviewRenew
         type: boolean
-        description: When true, only return registrations with a filed renewal, no registration-level or latest-application decider, and latest application status in PROVISIONALLY_APPROVED/PROVISIONAL_REVIEW.
+        description: When true, only return registrations with no registration-level decider and at least one renewal in PROVISIONALLY_APPROVED/PROVISIONAL_REVIEW with no decider, whatever applications came after it.
     responses:
       200:
         description:
