@@ -24,6 +24,10 @@ except (ImportError, RuntimeError):
 config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
+    # strr_api's logging setup disables the loggers created before it, alembic's included, so turn them back on
+    for name, existing_logger in logging.root.manager.loggerDict.items():
+        if name.startswith("alembic") and isinstance(existing_logger, logging.Logger):
+            existing_logger.disabled = False
 logger = logging.getLogger('alembic.env')
 
 def get_engine():
