@@ -3344,3 +3344,44 @@ def test_list_applications_bounded_query_count(mock_create_invoice, session, cli
 
     assert len(serialized_more) >= 6
     assert query_count[0] == first_count, f"Expected O(1) queries ({first_count}), got {query_count[0]}"
+
+
+@pytest.mark.parametrize(
+    "renewal_status",
+    [Application.Status.DRAFT.value, Application.Status.PAYMENT_DUE.value],
+)
+@patch("strr_api.services.strr_pay.create_invoice", return_value=MOCK_INVOICE_RESPONSE)
+def test_search_registrations_review_ignores_unfiled_renewal(mock_create_invoice, session, client, jwt, renewal_status):
+    """Test that an unfiled renewal doesn't take a provisional registration out of the Review filter."""
+    from nanoid import generate
+
+    application, registration, staff_headers = _create_approved_host_registration(client, jwt)
+
+    # The registration was provisionally approved and still awaits examination.
+    application.status = Application.Status.PROVISIONAL_REVIEW.value
+    application.decider_id = None
+    registration.decider_id = None
+    session.add(
+        Application(
+            application_json=application.application_json,
+            application_number=generate(alphabet="0123456789", size=14),
+            type=ApplicationType.RENEWAL.value,
+            registration_type=application.registration_type,
+            status=renewal_status,
+            registration_id=registration.id,
+            application_date=application.application_date + timedelta(days=365),
+        )
+    )
+    session.commit()
+
+    rv = client.get(
+        (
+            f"/registrations/search?approvalMethod={Application.Status.PROVISIONAL_REVIEW.value}"
+            f"&examinerReviewed=false&recordNumber={registration.registration_number}"
+            f"&status={RegistrationStatus.ACTIVE.value}"
+        ),
+        headers=staff_headers,
+    )
+    assert rv.status_code == HTTPStatus.OK
+    registrations = rv.json.get("registrations")
+    assert [r.get("registrationNumber") for r in registrations] == [registration.registration_number]
