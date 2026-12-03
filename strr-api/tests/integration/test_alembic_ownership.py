@@ -10,6 +10,7 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
+from strr_test_utils.db_fixtures import POSTGRES_IMAGE
 from testcontainers.postgres import PostgresContainer
 
 
@@ -57,7 +58,7 @@ def test_alembic_runs_with_configured_owner_role(monkeypatch, migration_mode):
     migrations_path = api_root / "migrations"
     owner = "strr"
 
-    with PostgresContainer("postgres:18-alpine") as postgres:
+    with PostgresContainer(POSTGRES_IMAGE) as postgres:
         admin_url = postgres.get_connection_url()
         database_url = make_url(admin_url).set(
             drivername="postgresql+pg8000", username="strr_migrator", password="local:migration@pass"
@@ -146,7 +147,7 @@ def test_failed_pg8000_migration_rolls_back(monkeypatch, tmp_path):
         "    raise RuntimeError('expected migration failure')\n"
     )
     monkeypatch.delenv("DATABASE_OWNER_ROLE", raising=False)
-    with PostgresContainer("postgres:18-alpine") as postgres:
+    with PostgresContainer(POSTGRES_IMAGE) as postgres:
         database_url = make_url(postgres.get_connection_url()).set(drivername="postgresql+pg8000")
         monkeypatch.setenv("DATABASE_URL", database_url.render_as_string(hide_password=False))
         cfg = Config()
