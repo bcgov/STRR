@@ -79,6 +79,7 @@ from strr_api.services.application_service import (
     APPLICATION_STATES_STAFF_ACTION,
     APPLICATION_TERMINAL_STATES,
     APPLICATION_UNPAID_STATES,
+    RENEWAL_FINISHED_STATES,
 )
 from strr_api.services.examiner_note_service import ExaminerNoteNotAllowedException, ExaminerNoteService
 from strr_api.utils.renewal_window import RenewalWindow
@@ -144,8 +145,9 @@ def create_application(application_number: Optional[str] = None):
         description: Application not found (when path includes application_number).
       409:
         description: >
-          Renewal conflict — pathless POST /applications for renewal when a non-terminal renewal
-          already exists for the same registration and Account-Id (errorCode RENEWAL_ALREADY_IN_PROGRESS).
+          Renewal conflict — pathless POST /applications for renewal when a renewal that is neither approved
+          (provisionally or in full) nor declined already exists for the same registration and Account-Id
+          (errorCode RENEWAL_ALREADY_IN_PROGRESS).
       402:
         description: Payment required (e.g. invoice creation failed on final submit).
       502:
@@ -227,9 +229,10 @@ def create_application(application_number: Optional[str] = None):
                 )
 
             if application is None:
-                terminal_status_values = tuple(s.value for s in APPLICATION_TERMINAL_STATES)
+                # A provisionally approved renewal has extended the registration, so it doesn't block the next one
+                finished_status_values = tuple(s.value for s in RENEWAL_FINISHED_STATES)
                 conflicting = ApplicationModel.find_non_terminal_renewal_for_payment_account(
-                    account_id, registration_id, terminal_status_values
+                    account_id, registration_id, finished_status_values
                 )
                 if conflicting:
                     logger.info(

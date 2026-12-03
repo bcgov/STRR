@@ -45,6 +45,7 @@ from io import BytesIO
 from flasgger import swag_from
 from flask import Blueprint, current_app, g, jsonify, request, send_file
 from flask_cors import cross_origin
+from sqlalchemy import and_, or_
 from werkzeug.utils import secure_filename
 
 from strr_api.common.auth import jwt
@@ -76,6 +77,7 @@ from strr_api.services import (
     SnapshotService,
     UserService,
 )
+from strr_api.services.application_service import RENEWAL_APPROVED_STATES, RENEWAL_FINISHED_STATES
 from strr_api.services.examiner_note_service import ExaminerNoteNotAllowedException, ExaminerNoteService
 from strr_api.services.registration_service import (
     REGISTRATION_STATES_STAFF_ACTION,
@@ -726,22 +728,29 @@ def get_todos(registration_id):
                     )
                     todos.append({"task": {"type": todo_type, "detail": renewal_application.application_number}})
                 else:
-                    # Renew is hidden once a renewal has been submitted in this window. A declined renewal doesn't
-                    # count, so the host can renew again; create_application's 409 check also accepts a new renewal
-                    # after a declined one, because APPLICATION_TERMINAL_STATES includes both declined statuses.
+                    # Renew is hidden while a submitted renewal is still in progress, whenever it was submitted, as
+                    # create_application's 409 check refuses a new renewal then. It's also hidden once a renewal
+                    # submitted in this window is approved, provisionally or in full; an approval from an earlier
+                    # window doesn't count. A declined renewal never counts, so the host can renew again.
+                    finished_statuses = [status.value for status in RENEWAL_FINISHED_STATES]
+                    approved_statuses = [status.value for status in RENEWAL_APPROVED_STATES]
                     submitted_renewal_application = (
                         Application.query.filter(
                             Application.registration_id == registration.id,
                             Application.type == ApplicationType.RENEWAL.value,
-                            Application.status.notin_(
-                                [
-                                    Application.Status.DRAFT.value,
-                                    Application.Status.PAYMENT_DUE.value,
-                                    Application.Status.DECLINED.value,
-                                    Application.Status.PROVISIONALLY_DECLINED.value,
-                                ]
+                            or_(
+                                Application.status.notin_(
+                                    [
+                                        Application.Status.DRAFT.value,
+                                        Application.Status.PAYMENT_DUE.value,
+                                        *finished_statuses,
+                                    ]
+                                ),
+                                and_(
+                                    Application.status.in_(approved_statuses),
+                                    Application.application_date >= renewal_window.start_utc,
+                                ),
                             ),
-                            Application.application_date >= renewal_window.start_utc,
                         )
                         .order_by(Application.application_date.desc())
                         .first()

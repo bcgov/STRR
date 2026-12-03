@@ -833,6 +833,8 @@ def test_get_todos_with_submitted_renewal_recent_and_old(app, session, client, j
     response_json = rv.json
     assert response_json.get("todos") == []
 
+    # Last year's renewal, approved: it doesn't hide Renew in this window
+    recent_application.status = Application.Status.FULL_REVIEW_APPROVED
     recent_application.application_date = datetime.utcnow() - relativedelta(years=1) - timedelta(days=41)
     recent_application.save()
 

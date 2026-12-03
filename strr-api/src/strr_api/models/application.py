@@ -348,9 +348,9 @@ class Application(BaseModel):
         cls,
         payment_account: str | int | None,
         registration_id: int,
-        terminal_status_values: tuple[str, ...],
+        finished_status_values: tuple[str, ...],
     ) -> Application | None:
-        """Return a renewal for this account+registration that is not in a terminal status, if any."""
+        """Return a renewal for this account+registration that is not in one of the finished statuses, if any."""
         if payment_account is None:
             return None
         return (
@@ -358,7 +358,7 @@ class Application(BaseModel):
                 cls.type == ApplicationType.RENEWAL.value,
                 cls.registration_id == registration_id,
                 cls.payment_account == str(payment_account),
-                ~cls.status.in_(terminal_status_values),
+                ~cls.status.in_(finished_status_values),
             )
             .order_by(cls.id.desc())
             .first()
