@@ -16,7 +16,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    uses: bcgov/bcregistry-sre/.github/workflows/frontend-ci.yaml@e174092b408449f6bcb8a4d756c295cd72786faf # main
+    uses: bcgov/bcregistry-sre/.github/workflows/frontend-ci.yaml@9085d49fec86b48c76f3fc088ee447056594aea9 # main
     with:
       app_name: "strr-base-web-ui"
       working_directory: "./strr-base-web"
