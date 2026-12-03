@@ -315,7 +315,7 @@ class Registration(Versioned, BaseModel):
                     Application.status.label("status"),
                     Application.decider_id.label("decider_id"),
                 )
-                .where(Application.registration_id.isnot(None))
+                .where(Application.registration_id.isnot(None), cls._application_filed_condition())
                 .distinct(Application.registration_id)
                 .order_by(Application.registration_id, Application.application_date.desc(), Application.id.desc())
                 .subquery("latest_app")
@@ -329,6 +329,7 @@ class Registration(Versioned, BaseModel):
                 .where(
                     Application.registration_id.isnot(None),
                     Application.type == ApplicationType.RENEWAL.value,
+                    cls._application_filed_condition(),
                 )
                 .distinct()
                 .subquery("renewal_regs")
@@ -357,7 +358,7 @@ class Registration(Versioned, BaseModel):
         """Select a field from the latest application for each registration."""
         return (
             select(application_field)
-            .where(application_model.registration_id == Registration.id)
+            .where(application_model.registration_id == Registration.id, cls._application_filed_condition())
             .order_by(application_model.application_date.desc())
             .limit(1)
             .scalar_subquery()
@@ -752,13 +753,25 @@ class Registration(Versioned, BaseModel):
             db.and_(
                 Application.registration_id == Registration.id,
                 Application.type == ApplicationType.RENEWAL.value,
-                Application.status.notin_(
-                    [
-                        Application.Status.DRAFT.value,
-                        Application.Status.PAYMENT_DUE.value,
-                    ]
-                ),
+                cls._application_filed_condition(),
             )
+        )
+
+    @classmethod
+    def _application_filed_condition(cls):
+        """Return SQL condition indicating an application has been filed, that is, it's no longer a draft or unpaid.
+
+        The sub-status filters ignore unfiled applications, so a host starting a renewal doesn't change which
+        queue the registration is in.
+        """
+        # pylint: disable=import-outside-toplevel
+        from strr_api.models.application import Application
+
+        return Application.status.notin_(
+            [
+                Application.Status.DRAFT.value,
+                Application.Status.PAYMENT_DUE.value,
+            ]
         )
 
 
