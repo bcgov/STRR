@@ -615,6 +615,7 @@ export default {
       priorityFees: 'Priority Fees',
       futureEffectiveFees: 'Future Effective Fees',
       serviceFees: 'Service Fee',
+      gst: 'GST',
       itemLabels: {
         PLACEHOLDER: 'Placeholder (Replace Me)', // each project using the connect fee widget should change the placeholder filingTypeCode
         TEST: 'This is test entry',

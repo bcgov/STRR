@@ -17,6 +17,9 @@ const {
   allowAlternatePaymentMethod
 } = storeToRefs(useConnectFeeStore())
 
+const { isFeatureEnabled } = useFeatureFlags()
+const isFeeGstEnabled = isFeatureEnabled('enable-fee-gst')
+
 const isPlaceholderActive = ref(false)
 
 const feeItems = computed<ConnectFeeItem[]>(() => {
@@ -129,10 +132,11 @@ const getItemFee = (feeItem: ConnectFeeItem) => {
             :show-fee-value="isPlaceholderActive"
           />
           <ConnectFeeExtraFee
-            v-if="feeOptions.showGst"
+            v-if="feeOptions.showGst || isFeeGstEnabled"
+            data-testid="fee-gst"
             :description="$t('ConnectFeeWidget.feeSummary.gst')"
             :fee="totalGst"
-            :show-fee-value="isPlaceholderActive"
+            :show-fee-value="!isPlaceholderActive"
           />
         </div>
         <div class="flex flex-row items-end justify-between border-y border-gray-300 p-3">

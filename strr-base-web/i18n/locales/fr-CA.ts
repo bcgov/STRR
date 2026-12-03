@@ -219,6 +219,11 @@ export default {
     }
   },
   // components
+  ConnectFeeWidget: {
+    feeSummary: {
+      gst: 'TPS'
+    }
+  },
   ConnectHeader: {
     title: 'Registres et Services en Ligne de la CB'
   }
