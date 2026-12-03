@@ -12,7 +12,7 @@ defaults:
     working-directory: ./strr-host-pm-web
 
 jobs:
-  strr-host-pm-ui-cd:
+  host-pm-ui-ci:
     permissions:
       contents: read
       pull-requests: write
