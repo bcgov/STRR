@@ -33,9 +33,13 @@
 # POSSIBILITY OF SUCH DAMAGE.
 """Manages Auth service interactions."""
 
+import hashlib
+import threading
+from concurrent.futures import Future
 from http import HTTPStatus
 
 import requests
+from cachelib import SimpleCache
 from flask import current_app
 from requests.exceptions import HTTPError
 
@@ -48,6 +52,54 @@ from strr_api.utils.user_context import UserContext, user_context
 
 class AuthService:
     """Wrapper service to interact with the Auth API."""
+
+    _DEFAULT_TOKEN_TTL = 270
+    _token_cache = SimpleCache(default_timeout=_DEFAULT_TOKEN_TTL)
+    _inflight_lock = threading.Lock()
+    _inflight_requests: dict[str, Future] = {}
+
+    @staticmethod
+    def _compute_token_ttl(expires_in) -> int | None:
+        """Compute safe cache TTL in seconds, or None if the token should not be cached."""
+        if expires_in is None:
+            return AuthService._DEFAULT_TOKEN_TTL
+        try:
+            ttl = int(expires_in)
+        except (TypeError, ValueError):
+            return None
+        return ttl - min(30, ttl // 5) if ttl > 0 else None
+
+    @classmethod
+    def _fetch_and_cache_token(
+        cls,
+        cache_key: str,
+        client_id: str | None,
+        client_secret: str | None,
+        token_url: str | None,
+        timeout: int,
+    ):
+        """Fetch a service client token from Keycloak and cache it if it has a positive TTL."""
+        res = requests.post(
+            url=token_url,
+            data="grant_type=client_credentials",
+            headers={"content-type": "application/x-www-form-urlencoded"},
+            auth=(client_id, client_secret),
+            timeout=timeout,
+        )
+
+        try:
+            token_data = res.json()
+            access_token = token_data.get("access_token")
+        except Exception:
+            return None
+
+        if not access_token:
+            return None
+
+        if ttl := cls._compute_token_ttl(token_data.get("expires_in")):
+            cls._token_cache.set(cache_key, access_token, timeout=ttl)
+
+        return access_token
 
     @classmethod
     def get_service_client_token(
@@ -67,27 +119,37 @@ class AuthService:
         if timeout is None:
             timeout = int(current_app.config.get("AUTH_SVC_TIMEOUT", 20))
 
-        data = "grant_type=client_credentials"
+        # Hash credentials so client_secret is never stored in plain text in cache keys
+        cache_key = hashlib.sha256(f"{client_id}:{client_secret}:{token_url}".encode()).hexdigest()
+        if cached_token := cls._token_cache.get(cache_key):
+            return cached_token
 
-        # get service account token
-        res = requests.post(
-            url=token_url,
-            data=data,
-            headers={"content-type": "application/x-www-form-urlencoded"},
-            auth=(client_id, client_secret),
-            timeout=timeout,
-        )
+        with cls._inflight_lock:
+            if cached_token := cls._token_cache.get(cache_key):
+                return cached_token
+            is_leader = cache_key not in cls._inflight_requests
+            if is_leader:
+                cls._inflight_requests[cache_key] = Future()
+            future = cls._inflight_requests[cache_key]
+
+        if not is_leader:
+            return future.result(timeout=timeout)
 
         try:
-            return res.json().get("access_token")
-        except Exception:
-            return None
+            token = cls._fetch_and_cache_token(cache_key, client_id, client_secret, token_url, timeout)
+            future.set_result(token)
+            return token
+        except Exception as exc:
+            future.set_exception(exc)
+            raise
+        finally:
+            with cls._inflight_lock:
+                cls._inflight_requests.pop(cache_key, None)
 
     @classmethod
     def search_accounts(cls, account_name: str):
         """Searches for an existing account."""
         token = AuthService.get_service_client_token()
-        print(token)
         endpoint = f"{current_app.config.get('AUTH_SVC_URL')}/orgs?name={account_name.strip()}"
         accounts = RestService.get(endpoint=endpoint, token=token).json()
         return accounts

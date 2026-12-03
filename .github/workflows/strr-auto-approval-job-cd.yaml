@@ -31,6 +31,9 @@ on:
 
 jobs:
   strr-auto-approval-cd:
+    permissions:
+      contents: write
+      id-token: write
     uses: bcgov/bcregistry-sre/.github/workflows/backend-job-cd.yaml@e174092b408449f6bcb8a4d756c295cd72786faf # main
     with:
       target: ${{ inputs.target }}
