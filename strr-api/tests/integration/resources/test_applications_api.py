@@ -308,6 +308,7 @@ def test_post_draft_application_with_is_draft_does_not_call_invoice(
     assert body["header"]["applicationNumber"] == num
 
 
+@pytest.mark.usefixtures("renewal_window_open")
 def test_post_second_renewal_without_path_returns_conflict_when_seeded_non_terminal_exists(
     client,
     session,
@@ -346,6 +347,7 @@ def test_post_second_renewal_without_path_returns_conflict_when_seeded_non_termi
 
 @pytest.mark.parametrize("is_draft", ["true", "false"])
 @patch("strr_api.services.strr_pay.create_invoice")
+@pytest.mark.usefixtures("renewal_window_open")
 def test_post_second_renewal_conflict_for_draft_and_final_attempt(
     mock_invoice,
     client,
@@ -387,6 +389,7 @@ def test_post_second_renewal_conflict_for_draft_and_final_attempt(
     )
 
 
+@pytest.mark.usefixtures("renewal_window_open")
 def test_put_renewal_draft_succeeds_after_duplicate_post_returns_conflict(
     client,
     session,
@@ -419,6 +422,7 @@ def test_put_renewal_draft_succeeds_after_duplicate_post_returns_conflict(
     assert rv_put.get_json()["header"]["applicationNumber"] == existing_num
 
 
+@pytest.mark.usefixtures("renewal_window_open")
 def test_post_renewal_succeeds_when_prior_renewal_on_same_registration_is_terminal(
     client,
     session,
@@ -451,6 +455,7 @@ def test_post_renewal_succeeds_when_prior_renewal_on_same_registration_is_termin
     )
 
 
+@pytest.mark.usefixtures("renewal_window_open")
 def test_post_renewal_for_different_registration_succeeds_when_first_registration_has_open_renewal(
     client,
     session,
@@ -514,6 +519,7 @@ def test_put_renewal_draft_registration_id_mismatch_returns_bad_request(
     assert ErrorMessage.REGISTRATION_ID_MISMATCH.value in (err.get("message") or "")
 
 
+@pytest.mark.usefixtures("renewal_window_open")
 @patch("strr_api.services.strr_pay.create_invoice")
 @pytest.mark.slow
 def test_put_renewal_draft_final_submit_with_invoice_mock(

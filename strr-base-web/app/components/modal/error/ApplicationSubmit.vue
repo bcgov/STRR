@@ -5,6 +5,8 @@ const props = defineProps<{
 
 type ApplicationSubmitErrorKey =
   | 'renewalAlreadyInProgress'
+  | 'renewalWindowNotOpen'
+  | 'renewalWindowClosed'
   | 'badRequest'
   | 'internal'
   | 'unknown'
@@ -24,6 +26,14 @@ function resolveApplicationSubmitErrorKey (error: unknown): ApplicationSubmitErr
 
   if (statusCode === 409 && errorCode === 'RENEWAL_ALREADY_IN_PROGRESS') {
     return 'renewalAlreadyInProgress'
+  }
+
+  if (statusCode === 400 && errorCode === 'RENEWAL_WINDOW_NOT_OPEN') {
+    return 'renewalWindowNotOpen'
+  }
+
+  if (statusCode === 400 && errorCode === 'RENEWAL_WINDOW_CLOSED') {
+    return 'renewalWindowClosed'
   }
 
   if (statusCode !== undefined && statusCode > 399 && statusCode < 500) {
