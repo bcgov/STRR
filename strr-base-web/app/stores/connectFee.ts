@@ -21,7 +21,7 @@ export const useConnectFeeStore = defineStore('connect/fee', () => {
   }, { immediate: true })
 
   const fees = ref<ConnectFees>({})
-  const placeholderFeeItem = ref<ConnectFeeItem>({
+  const getEmptyPlaceholderFeeItem = (): ConnectFeeItem => ({
     isPlaceholder: true,
     filingFees: 0,
     filingType: 'placeholder',
@@ -36,6 +36,7 @@ export const useConnectFeeStore = defineStore('connect/fee', () => {
     },
     total: 0
   })
+  const placeholderFeeItem = ref<ConnectFeeItem>(getEmptyPlaceholderFeeItem())
   // true once a page has set the placeholder fees from the fetched fees
   const isPlaceholderFeeSet = ref(false)
 
@@ -134,6 +135,14 @@ export const useConnectFeeStore = defineStore('connect/fee', () => {
     feeInfo.value = info
   }
 
+  // clear the fees, placeholder fees and fee info, e.g. when the user leaves the form
+  const $resetFees = () => {
+    fees.value = {}
+    placeholderFeeItem.value = getEmptyPlaceholderFeeItem()
+    isPlaceholderFeeSet.value = false
+    feeInfo.value = undefined
+  }
+
   // alternate payment option stuff
   const PAD_PENDING_STATES = [ConnectPayCfsStatus.PENDING, ConnectPayCfsStatus.PENDING_PAD_ACTIVATION]
   const userPaymentAccount = ref<ConnectPayAccount>({} as ConnectPayAccount)
@@ -219,6 +228,7 @@ export const useConnectFeeStore = defineStore('connect/fee', () => {
     setPlaceholderServiceFee,
     setPlaceholderGst,
     feeInfo,
+    $resetFees,
     setFeeInfo,
     initAlternatePaymentMethod,
     userPaymentAccount,

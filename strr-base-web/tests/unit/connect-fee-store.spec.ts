@@ -55,6 +55,20 @@ describe('useConnectFeeStore placeholder GST', () => {
     expect(store.isPlaceholderFeeSet).toBe(true)
   })
 
+  it('clears the fees, placeholder fees and fee info on reset', () => {
+    const store = useConnectFeeStore()
+    store.addReplaceFee({ filingTypeCode: 'TEST' } as ConnectFeeItem)
+    store.setPlaceholderServiceFee(1.5)
+    store.setPlaceholderGst(0.08)
+    store.setFeeInfo('FEE_INFO_1' as FeeInfo)
+    store.$resetFees()
+    expect(store.fees).toEqual({})
+    expect(store.placeholderFeeItem.serviceFees).toBe(0)
+    expect(store.placeholderFeeItem.tax.gst).toBe(0)
+    expect(store.isPlaceholderFeeSet).toBe(false)
+    expect(store.feeInfo).toBeUndefined()
+  })
+
   it('sets the placeholder GST', () => {
     const store = useConnectFeeStore()
     store.setPlaceholderGst(0.08)

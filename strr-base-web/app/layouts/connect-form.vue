@@ -1,3 +1,10 @@
+<script setup lang="ts">
+const { $resetFees } = useConnectFeeStore()
+
+// clear the fees when the user leaves the form, so they don't show when it's reopened
+onUnmounted($resetFees)
+</script>
+
 <template>
   <div class="app-container" data-testid="connect-form-layout">
     <ConnectHeader />
