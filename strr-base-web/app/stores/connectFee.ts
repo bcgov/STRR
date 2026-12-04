@@ -14,8 +14,14 @@ export const useConnectFeeStore = defineStore('connect/fee', () => {
     showServiceFees: true
   })
 
+  // show the GST line when the enable-fee-gst flag is on
+  const { isFeatureEnabled } = useFeatureFlags()
+  watch(isFeatureEnabled('enable-fee-gst'), (enabled) => {
+    feeOptions.value.showGst = enabled
+  }, { immediate: true })
+
   const fees = ref<ConnectFees>({})
-  const placeholderFeeItem = ref<ConnectFeeItem>({
+  const getEmptyPlaceholderFeeItem = (): ConnectFeeItem => ({
     isPlaceholder: true,
     filingFees: 0,
     filingType: 'placeholder',
@@ -30,6 +36,9 @@ export const useConnectFeeStore = defineStore('connect/fee', () => {
     },
     total: 0
   })
+  const placeholderFeeItem = ref<ConnectFeeItem>(getEmptyPlaceholderFeeItem())
+  // true once a page has set the placeholder fees from the fetched fees
+  const isPlaceholderFeeSet = ref(false)
 
   const getTotalFromFees = (feeValue: string, isTax = false) => {
     let total = 0
@@ -114,12 +123,24 @@ export const useConnectFeeStore = defineStore('connect/fee', () => {
 
   const setPlaceholderServiceFee = (fees: number) => {
     placeholderFeeItem.value.serviceFees = fees
+    isPlaceholderFeeSet.value = true
+  }
+  const setPlaceholderGst = (gst: number) => {
+    placeholderFeeItem.value.tax.gst = gst
   }
 
   // info about the fee under the Fee Widget, set by the Host app
   const feeInfo = ref<FeeInfo | undefined>(undefined)
   const setFeeInfo = (info: FeeInfo | undefined) => {
     feeInfo.value = info
+  }
+
+  // clear the fees, placeholder fees and fee info, e.g. when the user leaves the form
+  const $resetFees = () => {
+    fees.value = {}
+    placeholderFeeItem.value = getEmptyPlaceholderFeeItem()
+    isPlaceholderFeeSet.value = false
+    feeInfo.value = undefined
   }
 
   // alternate payment option stuff
@@ -191,6 +212,7 @@ export const useConnectFeeStore = defineStore('connect/fee', () => {
     feeOptions,
     fees,
     placeholderFeeItem,
+    isPlaceholderFeeSet,
     totalFutureEffectiveFees,
     totalPriorityFees,
     totalProcessingFees,
@@ -204,7 +226,9 @@ export const useConnectFeeStore = defineStore('connect/fee', () => {
     setFeeQuantity,
     setPlaceholderFilingTypeCode,
     setPlaceholderServiceFee,
+    setPlaceholderGst,
     feeInfo,
+    $resetFees,
     setFeeInfo,
     initAlternatePaymentMethod,
     userPaymentAccount,
