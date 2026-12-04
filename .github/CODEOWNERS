@@ -5,3 +5,7 @@
 # Specify a code owner for the strr-api directory
 
 /strr-api @Jacky-Pham @JazzarKarim @thorwolpert @jimmypalelil
+
+/strr-base-web/ @jimmypalelil @severinbeauvais @Jacky-Pham
+/strr-host-pm-web/ @jimmypalelil @severinbeauvais @Jacky-Pham
+/strr-platform-web/ @jimmypalelil @severinbeauvais @Jacky-Pham
