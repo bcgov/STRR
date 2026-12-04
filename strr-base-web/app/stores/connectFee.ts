@@ -14,6 +14,12 @@ export const useConnectFeeStore = defineStore('connect/fee', () => {
     showServiceFees: true
   })
 
+  // show the GST line when the enable-fee-gst flag is on
+  const { isFeatureEnabled } = useFeatureFlags()
+  watch(isFeatureEnabled('enable-fee-gst'), (enabled) => {
+    feeOptions.value.showGst = enabled
+  }, { immediate: true })
+
   const fees = ref<ConnectFees>({})
   const placeholderFeeItem = ref<ConnectFeeItem>({
     isPlaceholder: true,
@@ -30,6 +36,8 @@ export const useConnectFeeStore = defineStore('connect/fee', () => {
     },
     total: 0
   })
+  // true once a page has set the placeholder fees from the fetched fees
+  const isPlaceholderFeeSet = ref(false)
 
   const getTotalFromFees = (feeValue: string, isTax = false) => {
     let total = 0
@@ -114,6 +122,10 @@ export const useConnectFeeStore = defineStore('connect/fee', () => {
 
   const setPlaceholderServiceFee = (fees: number) => {
     placeholderFeeItem.value.serviceFees = fees
+    isPlaceholderFeeSet.value = true
+  }
+  const setPlaceholderGst = (gst: number) => {
+    placeholderFeeItem.value.tax.gst = gst
   }
 
   // info about the fee under the Fee Widget, set by the Host app
@@ -191,6 +203,7 @@ export const useConnectFeeStore = defineStore('connect/fee', () => {
     feeOptions,
     fees,
     placeholderFeeItem,
+    isPlaceholderFeeSet,
     totalFutureEffectiveFees,
     totalPriorityFees,
     totalProcessingFees,
@@ -204,6 +217,7 @@ export const useConnectFeeStore = defineStore('connect/fee', () => {
     setFeeQuantity,
     setPlaceholderFilingTypeCode,
     setPlaceholderServiceFee,
+    setPlaceholderGst,
     feeInfo,
     setFeeInfo,
     initAlternatePaymentMethod,
