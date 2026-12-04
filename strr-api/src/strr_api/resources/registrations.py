@@ -1218,11 +1218,11 @@ def search_registrations():
         items:
           type: string
           enum: [FULL_REVIEW_APPROVED, AUTO_APPROVED, PROVISIONALLY_APPROVED]
-        description: Approval method filter. Can provide multiple values.
+        description: Approval method filter, on the latest application's status. Can provide multiple values. Registrations that reviewRenew would match are left out of the approved results (FULL_REVIEW_APPROVED, AUTO_APPROVED, and provisional with an examiner decision), and provisional records with no examiner decision are only returned when no renewal has been filed.
       - in: query
         name: examinerReviewed
         type: boolean
-        description: When provided with approvalMethod, filter provisional records by whether an examiner decision exists at either registration level or latest application level.
+        description: When provided with approvalMethod, filter provisional records by whether an examiner decision exists at either registration level or latest application level. When omitted, provisional records of either kind are returned.
       - in: query
         name: nocStatus
         type: array
