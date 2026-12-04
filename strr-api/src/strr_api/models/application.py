@@ -349,20 +349,23 @@ class Application(BaseModel):
         payment_account: str | int | None,
         registration_id: int,
         finished_status_values: tuple[str, ...],
+        exclude_application_id: int | None = None,
     ) -> Application | None:
-        """Return a renewal for this account+registration that is not in one of the finished statuses, if any."""
+        """Return a renewal for this account+registration that is not in one of the finished statuses, if any.
+
+        exclude_application_id leaves out the application being submitted, so a draft isn't its own conflict.
+        """
         if payment_account is None:
             return None
-        return (
-            cls.query.filter(
-                cls.type == ApplicationType.RENEWAL.value,
-                cls.registration_id == registration_id,
-                cls.payment_account == str(payment_account),
-                ~cls.status.in_(finished_status_values),
-            )
-            .order_by(cls.id.desc())
-            .first()
+        query = cls.query.filter(
+            cls.type == ApplicationType.RENEWAL.value,
+            cls.registration_id == registration_id,
+            cls.payment_account == str(payment_account),
+            ~cls.status.in_(finished_status_values),
         )
+        if exclude_application_id is not None:
+            query = query.filter(cls.id != exclude_application_id)
+        return query.order_by(cls.id.desc()).first()
 
     @classmethod
     def _filter_by_application_registration_number(cls, search_term: str, query: Query) -> Query:
