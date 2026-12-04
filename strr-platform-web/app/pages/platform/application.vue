@@ -40,6 +40,7 @@ const {
   removeFee,
   setPlaceholderFilingTypeCode,
   setPlaceholderServiceFee,
+  setPlaceholderGst,
   initAlternatePaymentMethod
 } = useConnectFeeStore()
 
@@ -95,6 +96,7 @@ onMounted(async () => {
     // NOTE: setting 'waived' changes the text to 'No Fee' instead of $0.00
     platFeeWv.value.waived = true
     setPlaceholderServiceFee(platFeeSm.value.serviceFees)
+    setPlaceholderGst(platFeeSm.value.tax?.gst ?? 0)
   }
   loading.value = false
 })
