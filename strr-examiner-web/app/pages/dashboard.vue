@@ -312,14 +312,21 @@ const getRequirementsColumn = (app: HousApplicationResponse) => {
   return result
 }
 
-const hasRenewalApplication = (reg: HousRegistrationResponse): boolean => {
-  const applications = reg.header?.applications ?? []
-  return applications.some(app => app.applicationType === 'renewal')
-}
-
+/**
+ * Same predicate as the API's reviewRenew filter: no registration-level decider, and any renewal (not only the latest
+ * application) still in the provisional review queue with no decider. A newer application, such as a draft renewal,
+ * mustn't hide an older renewal that still awaits review.
+ */
 const isReviewRenew = (reg: HousRegistrationResponse): boolean => {
-  const latestAppStatus = getLatestRegistrationApplicationStatus(reg)
-  return hasRenewalApplication(reg) && !hasExaminerReview(reg) && isProvisionalReviewQueueStatus(latestAppStatus)
+  if (hasDecider(reg.header?.decider)) {
+    return false
+  }
+  const applications = reg.header?.applications ?? []
+  return applications.some(app =>
+    app.applicationType === 'renewal' &&
+    isProvisionalReviewQueueStatus(app.applicationStatus as ApplicationStatus | undefined) &&
+    !hasDecider(app.decider)
+  )
 }
 
 /**
