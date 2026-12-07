@@ -93,16 +93,40 @@ export async function captureApplicationSubmission(page, result, submit) {
   if (failure) throw failure
 }
 
-export async function paySandboxCard(page, result, card) {
-  result.stage = 'sandbox-checkout'
-  await checkpoint(result)
+const sandboxGateways = new Set(['https://checkout.bam.shift4api.net', 'https://web.na.bambora.com'])
+
+function observeCheckoutOrigins(page, result) {
+  const known = new Map([
+    ['https://test.platform.shorttermrental.registry.gov.bc.ca', 'platform'], ['https://test.account.bcregistry.gov.bc.ca', 'account-portal'],
+    ['https://paytestp.gov.bc.ca', 'paybc-test'], ['https://checkout.bam.shift4api.net', 'shift4'],
+    ['https://web.na.bambora.com', 'bambora']
+  ])
+  result.checkoutOrigins = []
+  page.on('framenavigated', frame => {
+    if (frame !== page.mainFrame()) return
+    const label = known.get(new URL(frame.url()).origin) || 'other'
+    if (result.checkoutOrigins.at(-1) !== label && result.checkoutOrigins.length < 20) result.checkoutOrigins.push(label)
+  })
+}
+
+async function openTestGateway(page, result) {
+  result.stage = 'wait-for-paybc-test'
   await page.waitForURL(url => url.origin === 'https://paytestp.gov.bc.ca', { timeout: 60000 })
+  result.stage = 'proceed-to-test-merchant'
   await page.getByRole('button', { name: 'Proceed To Pay', exact: true }).click()
-  await page.waitForURL(url => url.origin === 'https://checkout.bam.shift4api.net', { timeout: 60000 })
+  result.stage = 'wait-for-approved-gateway'
+  await page.waitForURL(url => sandboxGateways.has(url.origin), { timeout: 60000 })
+  result.stage = 'verify-test-merchant'
   await expect(page.getByText('Account paybc_testp is in test mode', { exact: true })).toBeVisible()
+  expect(sandboxGateways.has(new URL(page.url()).origin)).toBe(true)
   result.gatewayTestModeVerified = true
+}
+
+export async function paySandboxCard(page, result, card) {
+  await openTestGateway(page, result)
   const amount = Number((await page.locator('#trnAmount').inputValue()).replace(/[^0-9.]/g,''))
   expect(amount).toBeGreaterThan(0)
+  expect(amount).toBeLessThan(1000)
   result.amount = amount
   result.stage = 'submit-sandbox-card'
   const cardType = card.number.startsWith('4') ? 'VI' : /^[25]/.test(card.number) ? 'MC' : /^3[47]/.test(card.number) ? 'AM' : undefined
@@ -121,7 +145,7 @@ export async function verifyPaidApplication(page, result, dashboard) {
   result.stage = 'verify-payment-return'
   await page.waitForURL(url => url.origin + url.pathname === dashboard, { timeout: 90000 })
   await expect(page.getByTestId('h1')).toContainText(result.testFixture, { timeout: 30000 })
-  result.returnedToCorrectApplication = true
+  if (!result.alreadyPaid) result.returnedToCorrectApplication = true
   result.stage = 'verify-receipt'
   const [response, download] = await Promise.all([
     page.waitForResponse(response => response.request().method() === 'GET' && response.url() ===
@@ -211,6 +235,7 @@ export async function preparePlatformCheckout(page, result, card) {
   await page.getByRole('button', { name: 'Next', exact: true }).click()
   await page.getByTestId('confirmation-checkbox').check()
 
+  observeCheckoutOrigins(page, result)
   result.stage = 'platform-submit'
   await captureApplicationSubmission(page, result,
     () => page.getByRole('button', { name: 'Submit & Pay', exact: true }).click())
@@ -218,17 +243,17 @@ export async function preparePlatformCheckout(page, result, card) {
   const dashboard = 'https://test.platform.shorttermrental.registry.gov.bc.ca/en-CA/platform/dashboard'
   const accountOrigin = 'https://test.account.bcregistry.gov.bc.ca'
   // Cancel at the observed test merchant before entering card fields.
-  result.stage = 'platform-cancel-checkout'
-  await page.waitForURL(url => url.origin === 'https://paytestp.gov.bc.ca', { timeout: 60000 })
-  await page.getByRole('button', { name: 'Proceed To Pay', exact: true }).click()
-  await page.waitForURL(url => url.origin === 'https://checkout.bam.shift4api.net', { timeout: 60000 })
-  await expect(page.getByText('Account paybc_testp is in test mode', { exact: true })).toBeVisible()
+  await openTestGateway(page, result)
+  result.stage = 'cancel-at-test-merchant'
   await page.locator('#cancelButton').click()
+  result.stage = 'wait-for-cancel-return'
   await page.waitForURL(url => url.origin === accountOrigin &&
     url.pathname.startsWith('/returnpayment/' + result.invoiceId + '/'), { timeout: 60000 })
   await expect(page.getByText('Payment Cancelled', { exact: true })).toBeVisible()
   result.cancellationConfirmedByPortal = true
+  result.stage = 'confirm-cancelled-in-portal'
   await page.getByText('Ok', { exact: true }).click()
+  result.stage = 'verify-unpaid-dashboard'
   await page.waitForURL(url => url.origin + url.pathname === dashboard, { timeout: 60000 })
   await expect(page.getByTestId('h1')).toContainText(result.testFixture, { timeout: 30000 })
   await expect(page.getByRole('button', { name: 'Pay Now', exact: true })).toBeVisible()
@@ -247,6 +272,8 @@ export async function preparePlatformCheckout(page, result, card) {
   expect(action).toBe('makepayment')
   expect(invoice).toBe(String(result.invoiceId))
   expect(decodeURIComponent(encodedReturn)).toBe(dashboard)
+  result.correctReturnEncoded = true
+  await checkpoint(result)
   await paySandboxCard(page, result, card)
   await verifyPaidApplication(page, result, dashboard)
 }
@@ -254,7 +281,7 @@ export async function preparePlatformCheckout(page, result, card) {
 // Only allowlisted synthetic transaction metadata is persisted before risky steps.
 export async function checkpoint(result) {
   const keys = ['name', 'stage', 'testFixture', 'applicationNumber', 'invoiceId', 'initialStatus',
-    'submissionAttempted', 'submissionCaptured', 'submissionStatus', 'gatewayTestModeVerified', 'amount', 'cardSubmittedAt',
+    'checkoutOrigins', 'correctReturnEncoded', 'alreadyPaid', 'submissionAttempted', 'submissionCaptured', 'submissionStatus', 'gatewayTestModeVerified', 'amount', 'cardSubmittedAt',
     'cancellationConfirmedByPortal', 'cancelReturnedUnpaid', 'paymentResult', 'completedAt']
   await writeFile(`results/${result.name}-transaction-checkpoint.json`, JSON.stringify(
     Object.fromEntries(keys.filter(key => result[key] !== undefined).map(key => [key, result[key]])), null, 2) + '\n')

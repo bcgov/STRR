@@ -226,7 +226,7 @@ try {
   const allowed = ['name', 'stage', 'result', 'error', 'deployedBefore', 'deployedAfter', 'authenticated',
     'authenticatedAccountSelected', 'checkoutFixtureVerified', 'testFixture', 'applicationNumber', 'invoiceId',
     'initialStatus', 'gatewayTestModeVerified', 'cancellationConfirmedByPortal', 'cancelReturnedUnpaid',
-    'returnedToCorrectApplication', 'paymentResult', 'persistedAfterReload', 'persistedApplication', 'receipt']
+    'checkoutOrigins', 'correctReturnEncoded', 'alreadyPaid', 'returnedToCorrectApplication', 'paymentResult', 'persistedAfterReload', 'persistedApplication', 'receipt']
   report.apps = report.apps.map(app => Object.fromEntries(allowed.filter(key => key in app).map(key => [key, app[key]])))
   const json = JSON.stringify(sanitizeValues(report), null, 2) + '\n'
   await writeFile('results/preflight.json', json)
