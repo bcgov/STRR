@@ -1,6 +1,7 @@
 import importlib
 import os
 import sys
+import tomllib
 from pathlib import Path
 from typing import Optional
 
@@ -11,6 +12,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import scoped_session, sessionmaker
 from testcontainers.postgres import PostgresContainer
 
+POSTGRES_IMAGE = "postgres:18-alpine"
+
 
 def find_repo_root(start_path: Path) -> Optional[Path]:
     """Recursively finds the repository root by looking for the 'jobs' directory."""
@@ -20,11 +23,36 @@ def find_repo_root(start_path: Path) -> Optional[Path]:
     return None
 
 
+def _resolve_package_name(root_path: Path) -> str:
+    """Read package include name from pyproject.toml, falling back to directory name."""
+    pyproject_path = root_path / "pyproject.toml"
+    if pyproject_path.exists():
+        with pyproject_path.open("rb") as f:
+            data = tomllib.load(f)
+        packages = data.get("tool", {}).get("poetry", {}).get("packages") or []
+        if packages and isinstance(packages[0], dict) and "include" in packages[0]:
+            return packages[0]["include"]
+    return root_path.name.replace("-", "_")
+
+
+def _find_create_app(pkg: str):
+    """Locate ``create_app`` in ``{pkg}`` or ``{pkg}.job`` if present."""
+    for mod_name in (pkg, f"{pkg}.job"):
+        try:
+            mod = importlib.import_module(mod_name)
+        except ImportError:
+            continue
+        factory = getattr(mod, "create_app", None)
+        if factory is not None:
+            return factory
+    return None
+
+
 @pytest.fixture(scope="session")
 def package_info(request):
     """Discovers the package name of the job currently being tested."""
     root_path = Path(request.config.rootpath)
-    return {"package": root_path.name.replace("-", "_"), "root_path": root_path}
+    return {"package": _resolve_package_name(root_path), "root_path": root_path}
 
 
 @pytest.fixture(scope="session")
@@ -67,7 +95,7 @@ def postgres_container(request):
     if not needed_by_test:
         return None
 
-    with PostgresContainer("postgres:16-alpine") as postgres:
+    with PostgresContainer(POSTGRES_IMAGE) as postgres:
         os.environ["DATABASE_URL"] = postgres.get_connection_url()
         yield postgres
 
@@ -122,19 +150,24 @@ def app(db_engine, package_info):
     pkg = package_info["package"]
     try:
         cfg_mod = importlib.import_module(f"{pkg}.config")
-        app_mod = importlib.import_module(f"{pkg}")
-
-        if hasattr(app_mod, "create_app"):
-            TestConfig = getattr(cfg_mod, "TestConfig")
-            # Update the config with our container URL
-            TestConfig.SQLALCHEMY_DATABASE_URI = str(db_engine.url)
-
-            _app = app_mod.create_app(TestConfig)
-            with _app.app_context():
-                yield _app
-            return
     except ImportError:
-        pass
+        cfg_mod = None
+
+    create_app = _find_create_app(pkg)
+    test_config = getattr(cfg_mod, "TestConfig", None) if cfg_mod else None
+
+    if create_app and test_config is not None:
+        # Update the config with our container URL
+        test_config.SQLALCHEMY_DATABASE_URI = db_engine.url.render_as_string(
+            hide_password=False
+        )
+        try:
+            _app = create_app(test_config)
+        except KeyError:
+            _app = create_app("test")
+        with _app.app_context():
+            yield _app
+        return
 
     yield None
 
