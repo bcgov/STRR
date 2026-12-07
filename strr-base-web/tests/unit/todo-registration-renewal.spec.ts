@@ -1,13 +1,15 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RegistrationTodoType } from '~/enums/registration-todo-type'
 import { ApplicationStatus } from '~/enums/application-status'
+import { RegistrationStatus } from '~/enums/registration-status'
 
 const getRegistrationToDos = vi.fn()
 vi.stubGlobal('useStrrApi', () => ({ getRegistrationToDos }))
 vi.stubGlobal('RegistrationTodoType', RegistrationTodoType)
 vi.stubGlobal('ApplicationStatus', ApplicationStatus)
+vi.stubGlobal('RegistrationStatus', RegistrationStatus)
 
-const { getTodoRegistration } = await import('../../app/utils/todoItems')
+const { getTodoRegistration, isRenewalPeriodClosed } = await import('../../app/utils/todoItems')
 
 const draftTask = (detail?: string) => ({ task: { type: RegistrationTodoType.REGISTRATION_RENEWAL_DRAFT, detail } })
 const paymentTask = (detail?: string) =>
@@ -47,5 +49,28 @@ describe('getTodoRegistration renewal to-dos', () => {
 
     expect((await getTodoRegistration(7)).renewalWindow).toEqual(renewalWindow)
     expect((await getTodoRegistration(7)).renewalWindow).toBeUndefined()
+  })
+})
+
+describe('isRenewalPeriodClosed', () => {
+  // Stored as 23:59:59 UTC, which is 16:59 on 2027-07-14 in Vancouver; the window's last day is 2030-07-14
+  const expired = { status: RegistrationStatus.EXPIRED, expiryDate: '2027-07-14T23:59:59Z' } as ApiRegistrationResp
+
+  afterEach(() => vi.useRealTimers())
+
+  it.each([
+    ['2030-07-14T23:59:59Z', false], // 16:59 on the last day in Vancouver
+    ['2030-07-15T06:59:59Z', false], // 23:59:59 on the last day in Vancouver
+    ['2030-07-15T07:00:00Z', true] // midnight in Vancouver, when the API closes the window
+  ])('at %s returns %s, matching the API', (now, closed) => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(now))
+    expect(isRenewalPeriodClosed(expired)).toBe(closed)
+  })
+
+  it('returns false for a registration that is not expired', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2031-01-01T00:00:00Z'))
+    expect(isRenewalPeriodClosed({ ...expired, status: RegistrationStatus.ACTIVE })).toBe(false)
   })
 })

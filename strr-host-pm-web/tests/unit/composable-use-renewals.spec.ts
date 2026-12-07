@@ -74,6 +74,24 @@ describe('Computed Properties in Renewals', () => {
     expect(isRenewalPeriodClosed.value).toBe(true)
   })
 
+  it('isRenewalPeriodClosed - stays open until the end of the last Vancouver day, as the API does', () => {
+    // The expiry is 16:59 on 2027-07-14 in Vancouver, so the last day is 2030-07-14
+    mockRegistration.value = {
+      ...mockHostRegistration,
+      status: RegistrationStatus.EXPIRED,
+      expiryDate: '2027-07-14T23:59:59Z'
+    }
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2030-07-15T06:59:59Z')) // 23:59:59 on the last day
+      expect(useRenewals().isRenewalPeriodClosed.value).toBe(false)
+      vi.setSystemTime(new Date('2030-07-15T07:00:00Z')) // midnight
+      expect(useRenewals().isRenewalPeriodClosed.value).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('isRenewalPeriodClosed - return false when registration is null', () => {
     mockRegistration.value = null
     const { isRenewalPeriodClosed } = useRenewals()

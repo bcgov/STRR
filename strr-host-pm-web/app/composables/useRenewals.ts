@@ -14,23 +14,27 @@ export const useRenewals = () => {
   const renewalDraftId = ref('')
   const renewalPaymentPendingId = ref('')
 
-  /** Checks if 3 years past since expiry date and renewal is closed for a registration. */
+  /**
+   * Checks if the renewal window has closed for an expired registration. Same rule as the API's RenewalWindow: the
+   * window's last day is the expiry's Vancouver date plus 3 years, and it closes at the end of that Vancouver day.
+   * base-web's hasRenewalWindowClosed has the same rule, but this app builds against base-web from main, so it can't
+   * use that until this branch is merged.
+   */
   const checkIsRenewalPeriodClosed = (
     reg: Partial<RegistrationRecord> | ApiRegistrationResp | HostRegistrationResp | null | undefined
   ): boolean => {
-    if (!reg?.expiryDate) {
+    if (!reg?.expiryDate || reg.status !== RegistrationStatus.EXPIRED) {
       return false
     }
-    const isRegExpired = reg.status === RegistrationStatus.EXPIRED
     const expDate = DateTime.fromISO(reg.expiryDate).setZone('America/Vancouver')
     if (!expDate.isValid) {
       return false
     }
-    const today = DateTime.now().setZone('America/Vancouver')
-    return today.diff(expDate, 'years').years > 3 && isRegExpired
+    const lastDay = expDate.startOf('day').plus({ years: 3 })
+    return DateTime.now().setZone('America/Vancouver').startOf('day') > lastDay
   }
 
-  // check if 3 years past since expiry date and renewal is closed
+  // check if the renewal window has closed
   const isRenewalPeriodClosed = computed((): boolean => {
     return checkIsRenewalPeriodClosed(registration.value)
   })
