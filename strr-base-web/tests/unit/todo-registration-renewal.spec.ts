@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Settings } from 'luxon'
 import { RegistrationTodoType } from '~/enums/registration-todo-type'
 import { ApplicationStatus } from '~/enums/application-status'
 import { RegistrationStatus } from '~/enums/registration-status'
@@ -66,6 +67,18 @@ describe('isRenewalPeriodClosed', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date(now))
     expect(isRenewalPeriodClosed(expired)).toBe(closed)
+  })
+
+  it('reads an expiry with no offset as UTC, whatever the browser time zone', () => {
+    // The API sends the expiry with no offset. Read in Alaska time it would be 00:59 on 2027-07-15 in Vancouver.
+    Settings.defaultZone = 'America/Anchorage'
+    try {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date('2030-07-15T07:00:00Z')) // midnight in Vancouver, after the last day
+      expect(isRenewalPeriodClosed({ ...expired, expiryDate: '2027-07-14T23:59:59' })).toBe(true)
+    } finally {
+      Settings.defaultZone = 'system'
+    }
   })
 
   it('returns false for a registration that is not expired', () => {

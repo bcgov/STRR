@@ -30,9 +30,10 @@ const NOC_TRANSLATION_PROPS = {
   linkEnd: '</button>'
 }
 
+// The API sends timestamps in UTC, sometimes with no offset, so read a string without one as UTC, not browser time
 const toVancouverDateTime = (date: Date | string): DateTime => {
   const isoDate = date instanceof Date ? date.toISOString() : date
-  return DateTime.fromISO(isoDate).setZone('America/Vancouver')
+  return DateTime.fromISO(isoDate, { zone: 'utc' }).setZone('America/Vancouver')
 }
 
 const createBeginAppTodo = (t: Function, localePath: Function, applicationPath: string): Todo => ({

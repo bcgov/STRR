@@ -1,5 +1,9 @@
 import { DateTime } from 'luxon'
 
+// The API sends timestamps in UTC, sometimes with no offset, so read a string without one as UTC, not browser time
+const toVancouverDateTime = (date: string): DateTime =>
+  DateTime.fromISO(date, { zone: 'utc' }).setZone('America/Vancouver')
+
 // Registration Renewals composable
 export const useRenewals = () => {
   const permitStore = useHostPermitStore()
@@ -17,8 +21,8 @@ export const useRenewals = () => {
   /**
    * Checks if the renewal window has closed for an expired registration. Same rule as the API's RenewalWindow: the
    * window's last day is the expiry's Vancouver date plus 3 years, and it closes at the end of that Vancouver day.
-   * base-web's hasRenewalWindowClosed has the same rule, but this app builds against base-web from main, so it can't
-   * use that until this branch is merged.
+   * TODO: use base-web's hasRenewalWindowClosed (added in REGBACKLOG-391) instead, once it is on base-web main, which
+   * this app builds against.
    */
   const checkIsRenewalPeriodClosed = (
     reg: Partial<RegistrationRecord> | ApiRegistrationResp | HostRegistrationResp | null | undefined
@@ -26,7 +30,7 @@ export const useRenewals = () => {
     if (!reg?.expiryDate || reg.status !== RegistrationStatus.EXPIRED) {
       return false
     }
-    const expDate = DateTime.fromISO(reg.expiryDate).setZone('America/Vancouver')
+    const expDate = toVancouverDateTime(reg.expiryDate)
     if (!expDate.isValid) {
       return false
     }
@@ -55,7 +59,7 @@ export const useRenewals = () => {
     if (!expiryDate) {
       return 0
     }
-    const expDate = DateTime.fromISO(expiryDate).setZone('America/Vancouver')
+    const expDate = toVancouverDateTime(expiryDate)
     if (!expDate.isValid) {
       return 0
     }
