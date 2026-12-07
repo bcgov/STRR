@@ -27,9 +27,10 @@ export function observeApplication(page, result) {
   const pending = []
   page.on('response', response => {
     const url = new URL(response.url())
-    if (url.hostname !== 'strr-api-test-166050292631.northamerica-northeast1.run.app' ||
-        !url.pathname.includes('/applications/' + result.applicationNumber) || url.pathname.endsWith('/receipt')) return
-    const entry = { path: url.pathname, method: response.request().method(), status: response.status() }
+    const applicationPath = '/applications/' + result.applicationNumber
+    if (url.origin !== 'https://strr-api-test-166050292631.northamerica-northeast1.run.app' ||
+        ![applicationPath, applicationPath + '/payment-details'].includes(url.pathname)) return
+    const entry = { status: response.status() }
     result.applicationResponses.push(entry)
     if (response.ok()) pending.push(response.json().then(body => {
       if (body.header) {
@@ -62,7 +63,7 @@ export async function captureApplicationSubmission(page, result, submit) {
       expect(body.header.paymentMethod).toBe('DIRECT_PAY')
       expect(body.header.applicationType).toBeUndefined()
       expect(body.header.registrationId).toBeUndefined()
-      expect((await request.allHeaders()).isdraft).not.toBe('true')
+      expect(await request.headerValue('isDraft')).not.toBe('true')
       result.submissionAttempted = true
       await checkpoint(result)
       const response = await route.fetch({ maxRetries: 0, maxRedirects: 0, timeout: 60000 })
@@ -95,9 +96,9 @@ export async function captureApplicationSubmission(page, result, submit) {
 export async function paySandboxCard(page, result, card) {
   result.stage = 'sandbox-checkout'
   await checkpoint(result)
-  await page.waitForURL(url => url.hostname === 'paytestp.gov.bc.ca', { timeout: 60000 })
+  await page.waitForURL(url => url.origin === 'https://paytestp.gov.bc.ca', { timeout: 60000 })
   await page.getByRole('button', { name: 'Proceed To Pay', exact: true }).click()
-  await page.waitForURL(url => url.hostname === 'web.na.bambora.com', { timeout: 60000 })
+  await page.waitForURL(url => url.origin === 'https://checkout.bam.shift4api.net', { timeout: 60000 })
   await expect(page.getByText('Account paybc_testp is in test mode', { exact: true })).toBeVisible()
   result.gatewayTestModeVerified = true
   const amount = Number((await page.locator('#trnAmount').inputValue()).replace(/[^0-9.]/g,''))
@@ -116,15 +117,15 @@ export async function paySandboxCard(page, result, card) {
   await page.locator('#submitButton').click()
 }
 
-export async function verifyPaidApplication(page, result, dashboard, pending) {
+export async function verifyPaidApplication(page, result, dashboard) {
   result.stage = 'verify-payment-return'
   await page.waitForURL(url => url.origin + url.pathname === dashboard, { timeout: 90000 })
   await expect(page.getByTestId('h1')).toContainText(result.testFixture, { timeout: 30000 })
   result.returnedToCorrectApplication = true
   result.stage = 'verify-receipt'
   const [response, download] = await Promise.all([
-    page.waitForResponse(response => new URL(response.url()).pathname ===
-      '/applications/' + result.applicationNumber + '/payment/receipt', { timeout: 45000 }),
+    page.waitForResponse(response => response.request().method() === 'GET' && response.url() ===
+      'https://strr-api-test-166050292631.northamerica-northeast1.run.app/applications/' + result.applicationNumber + '/payment/receipt', { timeout: 45000 }),
     page.waitForEvent('download', { timeout: 45000 }),
     page.getByRole('button', { name: 'Download Receipt', exact: true }).click()
   ])
@@ -132,40 +133,35 @@ export async function verifyPaidApplication(page, result, dashboard, pending) {
   const chunks = []
   for await (const chunk of stream) chunks.push(chunk)
   const file = Buffer.concat(chunks)
-  const body = await response.body()
-  const receiptHeaders = await response.request().allHeaders()
-  const apiHeaders = { authorization: receiptHeaders.authorization, 'account-id': receiptHeaders['account-id'] }
   result.receipt = {
-    status: response.status(), responseBytes: body.length, downloadBytes: file.length,
-    pdf: file.subarray(0,5).toString() === '%PDF-',
-    sha256: createHash('sha256').update(file).digest('hex'),
-    contentType: response.headers()['content-type'],
-    filenameHasPdfExtension: download.suggestedFilename().endsWith('.pdf')
+    status: response.status(),
+    downloadBytes: file.length,
+    pdf: file.subarray(0, 5).toString() === '%PDF-',
+    sha256: createHash('sha256').update(file).digest('hex')
   }
-  // If the downloaded file is empty, compare the exact API request without
-  // exporting its authenticated headers. This distinguishes server output from UI handling.
-  if (!result.receipt.pdf || file.length < 500) {
-    const apiResponse = await page.request.get(response.url(), { headers: { ...apiHeaders, accept: 'application/pdf' }, timeout: 60000 })
-    const apiBody = await apiResponse.body()
-    result.receipt.directApi = { status: apiResponse.status(), bytes: apiBody.length,
-      pdf: apiBody.subarray(0,5).toString() === '%PDF-', contentType: apiResponse.headers()['content-type'] }
-  }
-  result.receipt.result = response.status() === 201 && result.receipt.pdf && file.length > 500 ? 'passed' : 'failed'
+  expect(response.ok()).toBe(true)
+  expect(result.receipt.pdf).toBe(true)
+  expect(result.receipt.downloadBytes).toBeGreaterThan(500)
+  result.receipt.result = 'passed'
   result.stage = 'verify-payment-persistence'
-  await page.reload({ waitUntil: 'domcontentloaded' })
+  const [appList] = await Promise.all([
+    page.waitForResponse(response => {
+      const url = new URL(response.url())
+      return response.request().method() === 'GET' && url.origin === 'https://strr-api-test-166050292631.northamerica-northeast1.run.app' &&
+        url.pathname === '/applications' && url.searchParams.get('registrationType') === 'PLATFORM'
+    }, { timeout: 45000 }),
+    page.reload({ waitUntil: 'domcontentloaded' })
+  ])
+  expect(appList.status()).toBe(200)
+  const { applications } = await appList.json()
+  const application = applications[0]
+  expect(String(application.header.applicationNumber)).toBe(String(result.applicationNumber))
+  expect(application.registration.businessDetails.legalName).toBe(result.testFixture)
+  expect(application.header.paymentStatus).toBe('COMPLETED')
+  expect(Number(application.header.paymentToken)).toBe(Number(result.invoiceId))
+  result.persistedApplication = { paymentStatus: application.header.paymentStatus, invoiceId: application.header.paymentToken }
   await expect(page.getByTestId('h1')).toContainText(result.testFixture, { timeout: 30000 })
   await expect(page.getByRole('button', { name: 'Download Receipt', exact: true })).toBeVisible()
-  await Promise.all(pending)
-  const applicationResponse = await page.request.get(
-    'https://strr-api-test-166050292631.northamerica-northeast1.run.app/applications/' + result.applicationNumber,
-    { headers: apiHeaders, timeout: 30000 }
-  )
-  expect(applicationResponse.status()).toBe(200)
-  const application = await applicationResponse.json()
-  result.persistedApplication = { status: application.header.status, paymentStatus: application.header.paymentStatus,
-    invoiceId: application.header.paymentToken, registrationNumber: application.header.registrationNumber }
-  expect(result.persistedApplication.paymentStatus).toBe('COMPLETED')
-  expect(Number(result.persistedApplication.invoiceId)).toBe(Number(result.invoiceId))
   result.paymentResult = 'passed'
   result.persistedAfterReload = true
   result.completedAt = new Date().toISOString()
@@ -175,7 +171,7 @@ export async function verifyPaidApplication(page, result, dashboard, pending) {
 // Creates one explicitly labelled non-production application through the UI.
 // A failed run retains the application/invoice IDs so checkout can be resumed.
 export async function preparePlatformCheckout(page, result, card) {
-  const testName = 'PG18 TEST REGBACKLOG-416 Platform QA ' + process.env.GITHUB_RUN_ID
+  const testName = 'REGBACKLOG-417 TEST Platform QA ' + process.env.GITHUB_RUN_ID
   const testEmail = 'strr-payment-qa@example.com'
   result.testFixture = testName
   result.stage = 'platform-contact-form'
@@ -219,8 +215,40 @@ export async function preparePlatformCheckout(page, result, card) {
   await captureApplicationSubmission(page, result,
     () => page.getByRole('button', { name: 'Submit & Pay', exact: true }).click())
   const pending = observeApplication(page, result)
+  const dashboard = 'https://test.platform.shorttermrental.registry.gov.bc.ca/en-CA/platform/dashboard'
+  const accountOrigin = 'https://test.account.bcregistry.gov.bc.ca'
+  // Cancel at the observed test merchant before entering card fields.
+  result.stage = 'platform-cancel-checkout'
+  await page.waitForURL(url => url.origin === 'https://paytestp.gov.bc.ca', { timeout: 60000 })
+  await page.getByRole('button', { name: 'Proceed To Pay', exact: true }).click()
+  await page.waitForURL(url => url.origin === 'https://checkout.bam.shift4api.net', { timeout: 60000 })
+  await expect(page.getByText('Account paybc_testp is in test mode', { exact: true })).toBeVisible()
+  await page.locator('#cancelButton').click()
+  await page.waitForURL(url => url.origin === accountOrigin &&
+    url.pathname.startsWith('/returnpayment/' + result.invoiceId + '/'), { timeout: 60000 })
+  await expect(page.getByText('Payment Cancelled', { exact: true })).toBeVisible()
+  result.cancellationConfirmedByPortal = true
+  await page.getByText('Ok', { exact: true }).click()
+  await page.waitForURL(url => url.origin + url.pathname === dashboard, { timeout: 60000 })
+  await expect(page.getByTestId('h1')).toContainText(result.testFixture, { timeout: 30000 })
+  await expect(page.getByRole('button', { name: 'Pay Now', exact: true })).toBeVisible()
+  await Promise.all(pending)
+  expect(result.applicationResponses.some(r => r.applicationStatus === 'PAYMENT_DUE' &&
+    r.paymentStatus === 'CREATED' && Number(r.invoiceId) === Number(result.invoiceId))).toBe(true)
+  result.cancelReturnedUnpaid = true
+  result.cancelReturnUrl = new URL(page.url()).origin + new URL(page.url()).pathname
+  await checkpoint(result)
+  result.stage = 'platform-resume-checkout'
+  const [handoff] = await Promise.all([
+    page.waitForRequest(request => request.isNavigationRequest() && new URL(request.url()).origin === accountOrigin),
+    page.getByRole('button', { name: 'Pay Now', exact: true }).click()
+  ])
+  const [, action, invoice, encodedReturn] = new URL(handoff.url()).pathname.split('/')
+  expect(action).toBe('makepayment')
+  expect(invoice).toBe(String(result.invoiceId))
+  expect(decodeURIComponent(encodedReturn)).toBe(dashboard)
   await paySandboxCard(page, result, card)
-  await verifyPaidApplication(page, result, 'https://test.platform.shorttermrental.registry.gov.bc.ca/en-CA/platform/dashboard', pending)
+  await verifyPaidApplication(page, result, dashboard)
 }
 
 // Only allowlisted synthetic transaction metadata is persisted before risky steps.

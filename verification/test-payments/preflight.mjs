@@ -19,7 +19,6 @@ const sanitize = value => {
     .replace(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '[redacted-token]')
     .replace(/(https?:\/\/[^\s"'<>?#]+)[?#][^\s"'<>]*/g, '$1?[redacted-query]')
 }
-const safeUrl = value => { const url = new URL(value); return sanitize(url.origin + url.pathname) }
 const apps = [
   { name: 'host', origin: 'https://test.host.shorttermrental.registry.gov.bc.ca', form: '/en-CA/application', dashboard: '/en-CA/dashboard', feeCount: 3 },
   { name: 'platform', origin: 'https://test.platform.shorttermrental.registry.gov.bc.ca', form: '/en-CA/platform/application?override=true', dashboard: '/en-CA/platform/dashboard', feeCount: 3 },
@@ -27,7 +26,7 @@ const apps = [
 ].filter(app => process.env.TEST_APP === 'all' || app.name === process.env.TEST_APP)
 const report = {
   checkedAt: new Date().toISOString(), environment: 'test', mode,
-  scope: 'Actual deployed TEST login, account, dashboards and fees. Checkout mode adds fresh synthetic sandbox payments, Host cancel/resume, receipts and persisted same-invoice status. No candidate asset overlay.',
+  scope: 'Platform dashboard return after resuming a fresh synthetic sandbox invoice, with receipt and status after reload.',
   requestedApps: apps.map(app => app.name),
   harnessCommit: process.env.GITHUB_SHA, runId: process.env.GITHUB_RUN_ID,
   apps: []
@@ -50,7 +49,7 @@ const captureBuild = async (context, app, expected) => {
   return { entryPath, sha256, bytes: body.length }
 }
 try {
-  if (!['read-only', 'checkout'].includes(mode) || !apps.length) throw new Error('Invalid verification scope')
+  if (process.env.TEST_APP !== 'platform' || !['read-only', 'checkout'].includes(mode)) throw new Error('Select the Platform app only')
   if (!username || !password) throw new Error('Required BCSC test credentials are not configured')
   if (mode === 'checkout' && Number(process.env.GITHUB_RUN_ATTEMPT || '1') !== 1) throw new Error('Refusing checkout on a rerun; inspect existing invoices first')
   const expectedBuilds = JSON.parse(process.env.EXPECTED_BUNDLE_HASHES || '{}')
@@ -92,11 +91,7 @@ try {
               message.location().url?.startsWith('https://www.googletagmanager.com/gtag/js')) {
             item.analyticsCspErrorCount = (item.analyticsCspErrorCount || 0) + 1
           }
-          item.consoleErrors ||= []
-          if (item.consoleErrors.length < 12) item.consoleErrors.push({
-            message: sanitize(message.text()).slice(0, 500),
-            location: message.location().url ? safeUrl(message.location().url) : undefined
-          })
+
         }
       })
       page.on('request', request => {
@@ -215,13 +210,10 @@ try {
       current.stage = 'complete'
     } catch (error) {
       current.error = { name: ['SyntaxError', 'TimeoutError'].includes(error.name) ? error.name : 'VerificationError', stage: current.stage }
-      current.failureCallsite = error.stack?.split('\n').filter(line => /verification\/test-payments\/.*:\d+:\d+/.test(line)).map(line => line.slice(line.indexOf('verification/')))
       current.result = 'failed'
-      if (page && !page.isClosed()) current.invalidFields = await page.locator('[aria-invalid="true"]').evaluateAll(elements =>
-        elements.map(element => ({ id: element.id, name: element.getAttribute('name') }))).catch(() => [])
       process.exitCode = 1
     }
-    if (page && !page.isClosed()) { current.finalUrl = safeUrl(page.url()); await page.close() }
+    if (page && !page.isClosed()) await page.close()
   }
 } catch (error) {
   report.error = { name: ['SyntaxError', 'TimeoutError'].includes(error.name) ? error.name : 'VerificationError', stage: current?.stage || 'setup' }
@@ -231,6 +223,11 @@ try {
   const sanitizeValues = value => typeof value === 'string' ? sanitize(value)
     : Array.isArray(value) ? value.map(sanitizeValues)
       : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, sanitizeValues(item)])) : value
+  const allowed = ['name', 'stage', 'result', 'error', 'deployedBefore', 'deployedAfter', 'authenticated',
+    'authenticatedAccountSelected', 'checkoutFixtureVerified', 'testFixture', 'applicationNumber', 'invoiceId',
+    'initialStatus', 'gatewayTestModeVerified', 'cancellationConfirmedByPortal', 'cancelReturnedUnpaid',
+    'returnedToCorrectApplication', 'paymentResult', 'persistedAfterReload', 'persistedApplication', 'receipt']
+  report.apps = report.apps.map(app => Object.fromEntries(allowed.filter(key => key in app).map(key => [key, app[key]])))
   const json = JSON.stringify(sanitizeValues(report), null, 2) + '\n'
   await writeFile('results/preflight.json', json)
   console.log(json)
