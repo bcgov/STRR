@@ -83,6 +83,7 @@ from strr_api.services.application_service import (
 )
 from strr_api.services.examiner_note_service import ExaminerNoteNotAllowedException, ExaminerNoteService
 from strr_api.utils.renewal_window import RenewalWindow
+from strr_api.utils.user_context import UserContext
 from strr_api.validators.DocumentUploadValidator import limit_document_upload_size, validate_document_upload
 from strr_api.validators.RegistrationRequestValidator import validate_request
 
@@ -1389,6 +1390,79 @@ def search_applications():
         return jsonify(application_list), HTTPStatus.OK
     except ExternalServiceException as external_exception:
         return exception_response(external_exception)
+
+
+@bp.route("/:query", methods=("POST", "QUERY"))
+@bp.route("/query", methods=("POST", "QUERY"))
+@cross_origin(origin="*")
+@jwt.requires_auth
+def query_applications():
+    """
+    Query historical and renewal applications.
+    Supports incremental CDC synchronization (updatedSince) and keyset cursor pagination
+    for authorized callers with strr.registrations:export capability.
+    ---
+    tags:
+      - applications
+    parameters:
+      - in: body
+        name: body
+        schema:
+          type: object
+    responses:
+      200:
+        description: List of application query snapshots with nextCursor.
+      400:
+        description: Invalid request parameters or cursor token.
+      401:
+        description: Authentication required.
+      403:
+        description: Forbidden without strr.registrations:export capability.
+    """
+    try:
+        UserService.get_or_create_user_by_jwt(g.jwt_oidc_token_info)
+
+        user_context = UserContext()
+        if not user_context.can_export_registrations():
+            return error_response(
+                http_status=HTTPStatus.FORBIDDEN,
+                message="Application export feed requires 'strr.registrations:export' capability.",
+            )
+
+        raw_json = request.get_json(silent=True)
+        if raw_json is None:
+            if request.get_data(as_text=True).strip():
+                return error_response(
+                    http_status=HTTPStatus.BAD_REQUEST,
+                    message="Invalid JSON request payload.",
+                )
+            request_json = {}
+        else:
+            request_json = raw_json
+
+        valid, schema_errors = validate(request_json, "application_query")
+        if not valid:
+            return error_response(
+                http_status=HTTPStatus.BAD_REQUEST,
+                message="Invalid request payload structure.",
+                errors=schema_errors,
+            )
+
+        result = ApplicationService.execute_query(request_json)
+        return jsonify(result), HTTPStatus.OK
+    except ValidationException as val_err:
+        logger.warning("Application query validation error: %s", val_err)
+        return error_response(http_status=HTTPStatus.BAD_REQUEST, message=str(val_err))
+    except AuthException as auth_err:
+        return exception_response(auth_err)
+    except ExternalServiceException as ext_err:
+        return exception_response(ext_err)
+    except Exception as exception:  # noqa: B902
+        logger.exception("Error executing application query: %s", exception)
+        return error_response(
+            http_status=HTTPStatus.INTERNAL_SERVER_ERROR,
+            message="An internal error occurred while querying applications.",
+        )
 
 
 @bp.route("/<application_number>/host/related-registrations", methods=("GET",))

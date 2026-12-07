@@ -168,3 +168,134 @@ FROM ltsa l
 JOIN application a ON l.application_id = a.id
 WHERE a.application_number = '<APP_NUMBER>';
 ```
+
+## Registration Query API (`POST /registrations:query`)
+
+The Registration Query API provides system-to-system bulk synchronization (Change Data Capture / CDC) and targeted lookup for active and historical registration records across `HOST`, `PLATFORM`, and `STRATA_HOTEL` types. It serves the Ministry of Finance data exchange (Inter-Ministry Sharing Agreement / ISA) and authorized portal consumers.
+
+### Endpoint URLs & Routing
+
+All routes dispatch to `query_registrations` in `strr-api/src/strr_api/resources/registrations.py` (supporting both `POST` and `QUERY`):
+- `POST /registrations:query` (Canonical custom verb per Google API Design Guide)
+- `POST /registrations/:query`
+- `POST /registrations/query` (Standard REST path in OpenAPI 3.0.3)
+- `POST /v1/registrations:query`
+- `POST /v1/registrations/:query`
+- `POST /v1/registrations/query`
+
+Projected `unitDetails` fields (for `HOST` registrations) include: `propertyType` (`PropertyType.name`, e.g. `CONDO_OR_APT`), `ownershipType`, `rentalUnitSpaceType`, `hostResidence`, `isUnitOnPrincipalResidenceProperty`, `numberOfRoomsForRent`, `parcelIdentifier`, `businessLicense`, `businessLicenseExpiryDate`, `blExemptReason`, `strataHotelRegistrationNumber`, `prExemptReason`, `strataHotelCategory`, `jurisdiction`, `prRequired`, `blRequired`, `rentalUnitSetupOption`, and `hostType`.
+
+### Architecture & Request Flow
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Consumer as External Client<br/>(e.g., Ministry of Finance / Data Portal)
+    participant Apigee as Apigee API Gateway<br/>(sandbox / test / api.connect.gov.bc.ca)
+    participant Keycloak as Keycloak OIDC Provider<br/>(loginproxy.gov.bc.ca)
+    participant CloudRun as strr-api<br/>(Cloud Run Service)
+    participant CloudSQL as Cloud SQL<br/>(PostgreSQL Database)
+
+    Consumer->>Apigee: POST /strr/v1/registrations:query<br/>x-apikey: <api-key>, body: { updatedSince, cursor, limit }
+    Apigee->>Apigee: Validate API key & SpikeArrest quota (20 req/s)
+    Apigee->>Keycloak: Exchange API key credentials for M2M JWT
+    Keycloak-->>Apigee: JWT (scopes: strr.registrations:export, strr.registrations.pii:read)
+    Apigee->>CloudRun: POST /registrations:query<br/>Authorization: Bearer <jwt>, Payload JSON
+    CloudRun->>CloudRun: Validate JSON schema & JWT OAuth 2.0 scopes
+    CloudRun->>CloudRun: Verify opaque cursor HMAC signature & scopeHash
+    CloudRun->>CloudSQL: CDC union query on ix_registrations_updated_date & *_history_changed<br/>ORDER BY max_changed ASC, registration_id ASC LIMIT :limit + 1
+    CloudSQL-->>CloudRun: Rows (Registration + eager-loaded sub-entities)
+    CloudRun->>CloudRun: Project & serialize snapshots, mask PII if lacking scope
+    CloudRun->>CloudRun: Generate nextCursor with HMAC-SHA256 signature
+    CloudRun-->>Apigee: 200 OK { items: [...], nextCursor: "..." | null }
+    Apigee-->>Consumer: 200 OK JSON response
+```
+
+### Authorization & OAuth 2.0 Scopes
+
+Enforced strictly via OAuth 2.0 `scope` claims in `strr-api/src/strr_api/resources/registrations.py` and `UserContext` (`strr-api/src/strr_api/utils/user_context.py`). Keycloak roles alone without these scopes are rejected with **403 Forbidden**:
+
+| OAuth 2.0 Scope (`OAuthScope`) | Purpose | Behavior if Missing |
+|--------------------------------|---------|---------------------|
+| `strr.registrations:export` | Authorizes unbounded CDC synchronization feeds (`POST /registrations:query` without `registrationNumbers`, and `POST /applications:query`). Also satisfies `strr.registrations:read`. | **403 Forbidden** on CDC sync or application query. |
+| `strr.registrations.pii:read` | Authorizes unmasked tax and personal identity fields (`socialInsuranceNumber`, `dateOfBirth`). | Fields returned as `null` (privacy minimized). |
+| `strr.registrations:read` | Authorizes targeted lookups using `registrationNumbers`. | **403 Forbidden** on targeted lookup (unless caller holds `strr.registrations:export`). |
+
+### Keyset Cursor Pagination & Security
+
+- **Pagination Key:** CDC synchronization aggregates changes across `registrations` and history tables (`registrations_history`, `rental_properties_history`, `platform_registration_history`, `strata_hotel_registration_history`) and orders by `(max_changed ASC, registration_id ASC)` to prevent skip-scan penalties and page drift during active updates.
+- **Cursor Structure:** Opaque two-part token: `<base64url_payload>.<base64url_hmac_sha256>`.
+  - `version`: integer format version (currently `1`).
+  - `position`: `{"changed": "...", "registrationId": 12345}` for CDC sync, `{"offset": 100}` for targeted registration lookup, or `{"modified": "...", "applicationId": 12345}` for application query.
+  - `expiresAt`: UTC ISO timestamp (TTL: **7 days**, `CURSOR_TTL_DAYS = 7`).
+  - `scopeHash`: 16-char SHA-256 hex digest of normalized filter parameters.
+- **Signature Secret:** `SECRET_KEY` from Flask configuration. If a cursor is tampered, expired, or its `scopeHash` does not match incoming parameters, the request is rejected with **400 Bad Request**.
+
+### Cloud Logging Queries: Registration & Application Query
+
+**Validation or cursor errors (HTTP 400):**
+```text
+resource.type="cloud_run_revision"
+resource.labels.service_name="strr-api"
+textPayload=~"(Registration|Application) query validation error"
+```
+
+**Unhandled query exceptions (HTTP 500):**
+```text
+resource.type="cloud_run_revision"
+resource.labels.service_name="strr-api"
+textPayload=~"(Unhandled error in registration query|Error executing application query)"
+```
+
+### SQL: Investigation & CDC Diagnostics
+
+**Check registration updates in a given time window:**
+```sql
+SELECT id, registration_number, registration_type, status,
+       updated_date, start_date, expiry_date
+FROM registrations
+WHERE updated_date >= '2026-09-01 00:00:00'
+ORDER BY updated_date ASC, id ASC
+LIMIT 50;
+```
+
+**Verify CDC and application keyset index status:**
+```sql
+SELECT schemaname, tablename, indexname, indexdef
+FROM pg_indexes
+WHERE (tablename = 'registrations' AND indexname LIKE '%updated_date%')
+   OR (tablename = 'application' AND indexname LIKE 'ix_application_query_%')
+ORDER BY tablename, indexname;
+```
+
+**Inspect application history for a specific registration:**
+```sql
+SELECT a.id, a.application_number, a.type, a.status,
+       a.application_date, a.decision_date, a.created, a.modified
+FROM application a
+WHERE a.registration_id = (
+    SELECT id FROM registrations WHERE registration_number = '<REG_NUMBER>'
+)
+ORDER BY a.application_date ASC;
+```
+
+## Application Query API (`POST /applications:query`)
+
+To support longitudinal and renewal tracking without inflating `POST /registrations:query` snapshots, `POST /applications:query` (`REGBACKLOG-466`) exposes paginated submitted historical and renewal applications.
+
+### Endpoint URLs & Routing
+
+All routes dispatch to `query_applications` in `strr-api/src/strr_api/resources/application.py` (supporting both `POST` and `QUERY`):
+- `POST /applications:query`
+- `POST /applications/:query`
+- `POST /applications/query`
+- `POST /v1/applications:query`
+- `POST /v1/applications/:query`
+- `POST /v1/applications/query`
+
+### Request & Behavior
+
+- **Authorization:** Requires OAuth 2.0 scope `strr.registrations:export` (evaluated before payload schema validation; returns **403 Forbidden** otherwise).
+- **Status & Registration Filtering:** Unsubmitted `DRAFT` applications are always excluded (`status <> 'DRAFT'`). `hasRegistration` defaults to `true` (`registration_id IS NOT NULL`, served by partial composite index `ix_application_query_linked_modified_id`); set `hasRegistration: false` to include unlinked submitted applications (served by `ix_application_query_submitted_modified_id`).
+- **Incremental CDC (`updatedSince`), Timezone & Keyset Pagination:** Polls against `COALESCE(BaseModel.modified, BaseModel.created)` (`Application` has no `updated_date` column) using `(COALESCE(modified, created) ASC, id ASC)` keyset seek (`LIMIT limit + 1`), eager-loaded `joinedload(Application.registration)`, and HMAC-SHA256 cursor tokens bound to a `scopeHash` (7-day TTL, `CURSOR_TTL_DAYS = 7`). Cloud Run (`python:3.12-bookworm`) runs in `TZ=UTC`, and `ApplicationService` normalizes `updatedSince` / naive timestamps against the server's active local timezone so both UTC Cloud Run and non-UTC local dev environments return consistent UTC `Z` timestamps.
+- **Projected Item Fields:** `applicationNumber`, `registrationId`, `registrationNumber`, `applicationDate`, `updatedDate`, `applicationType` (`registration` | `renewal`), `status`, and `unitDetails` (fixed 15-field typed projection of `application_json`, or `null` when absent).
