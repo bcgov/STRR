@@ -42,6 +42,7 @@ from flask import Flask
 
 from .account import bp as account_endpoint
 from .application import bp as application_endpoint
+from .application import query_applications
 from .base import bp as base_endpoint
 from .documents import bp as documents_endpoint
 from .meta import bp as meta_endpoint
@@ -138,6 +139,25 @@ def register_endpoints(app: Flask):
             rule,
             endpoint=endpoint,
             view_func=query_registrations,
+            methods=("POST", "QUERY"),
+        )
+
+    app.add_url_rule(
+        "/applications:query",
+        endpoint="applications_query_no_slash",
+        view_func=query_applications,
+        methods=("POST", "QUERY"),
+    )
+
+    for rule, endpoint in (
+        ("/v1/applications:query", "v1_applications_query_no_slash"),
+        ("/v1/applications/:query", "v1_applications_query_colon"),
+        ("/v1/applications/query", "v1_applications_query"),
+    ):
+        app.add_url_rule(
+            rule,
+            endpoint=endpoint,
+            view_func=query_applications,
             methods=("POST", "QUERY"),
         )
 
