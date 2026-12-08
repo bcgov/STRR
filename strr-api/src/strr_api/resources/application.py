@@ -79,6 +79,7 @@ from strr_api.services.application_service import (
     APPLICATION_STATES_STAFF_ACTION,
     APPLICATION_TERMINAL_STATES,
     APPLICATION_UNPAID_STATES,
+    RENEWAL_FINISHED_STATES,
 )
 from strr_api.services.examiner_note_service import ExaminerNoteNotAllowedException, ExaminerNoteService
 from strr_api.utils.renewal_window import RenewalWindow
@@ -144,8 +145,9 @@ def create_application(application_number: Optional[str] = None):
         description: Application not found (when path includes application_number).
       409:
         description: >
-          Renewal conflict — pathless POST /applications for renewal when a non-terminal renewal
-          already exists for the same registration and Account-Id (errorCode RENEWAL_ALREADY_IN_PROGRESS).
+          Renewal conflict — a renewal is started (pathless POST) or a renewal draft is submitted when another
+          renewal that is neither approved (provisionally or in full) nor declined already exists for the same
+          registration and Account-Id (errorCode RENEWAL_ALREADY_IN_PROGRESS). Saving a draft isn't checked.
       402:
         description: Payment required (e.g. invoice creation failed on final submit).
       502:
@@ -191,7 +193,9 @@ def create_application(application_number: Optional[str] = None):
                     http_status=HTTPStatus.BAD_REQUEST,
                 )
 
-            if request.method == "PUT" and existing_registration_id != registration_id:
+            # An existing application must already be a renewal of this registration, whether it's saved by PUT or
+            # POST; otherwise a regular draft could be turned into a renewal past the window and in-progress checks
+            if application is not None and existing_registration_id != registration_id:
                 return error_response(
                     message=ErrorMessage.REGISTRATION_ID_MISMATCH.value,
                     http_status=HTTPStatus.BAD_REQUEST,
@@ -226,14 +230,20 @@ def create_application(application_number: Optional[str] = None):
                     error_code="RENEWAL_WINDOW_CLOSED",
                 )
 
-            if application is None:
-                terminal_status_values = tuple(s.value for s in APPLICATION_TERMINAL_STATES)
+            # Check when a renewal is started, and again when a draft is submitted, because submitting creates an
+            # invoice and the draft may predate the renewal now in progress. Saving a draft isn't checked.
+            if application is None or not is_draft:
+                # A provisionally approved renewal has extended the registration, so it doesn't block the next one
+                finished_status_values = tuple(s.value for s in RENEWAL_FINISHED_STATES)
                 conflicting = ApplicationModel.find_non_terminal_renewal_for_payment_account(
-                    account_id, registration_id, terminal_status_values
+                    account_id,
+                    registration_id,
+                    finished_status_values,
+                    exclude_application_id=application.id if application else None,
                 )
                 if conflicting:
                     logger.info(
-                        "STRR renewal create returned 409: a non-terminal renewal already exists for this "
+                        "STRR renewal create or submit returned 409: a non-terminal renewal already exists for this "
                         "registration and payment account. "
                         "registration_id=%s payment_account=%s existing_renewal_id=%s "
                         "existing_application_number=%s existing_renewal_status=%s error_code=RENEWAL_ALREADY_IN_PROGRESS",

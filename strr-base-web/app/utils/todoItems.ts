@@ -30,9 +30,10 @@ const NOC_TRANSLATION_PROPS = {
   linkEnd: '</button>'
 }
 
+// The API sends timestamps in UTC, sometimes with no offset, so read a string without one as UTC, not browser time
 const toVancouverDateTime = (date: Date | string): DateTime => {
   const isoDate = date instanceof Date ? date.toISOString() : date
-  return DateTime.fromISO(isoDate).setZone('America/Vancouver')
+  return DateTime.fromISO(isoDate, { zone: 'utc' }).setZone('America/Vancouver')
 }
 
 const createBeginAppTodo = (t: Function, localePath: Function, applicationPath: string): Todo => ({
@@ -193,15 +194,22 @@ export const getTodoRenewalInfo = (expiryDate: Date | string): {
   }
 }
 
-// Check if renewal period is closed (3 years past expiry date for expired registrations)
-export function isRenewalPeriodClosed (registration: ApiRegistrationResp): boolean {
-  const { status, expiryDate } = registration
-
-  if (status !== RegistrationStatus.EXPIRED) {
+/**
+ * Returns true once the renewal window has closed. Same rule as the API's RenewalWindow: the window's last day is
+ * the expiry's Vancouver date plus 3 years, and it closes at the end of that Vancouver day.
+ */
+export function hasRenewalWindowClosed (expiryDate: Date | string): boolean {
+  const expDate = toVancouverDateTime(expiryDate)
+  if (!expDate.isValid) {
     return false
   }
+  const lastDay = expDate.startOf('day').plus({ years: RENEWAL_CLOSED_THRESHOLD_YEARS })
+  const today = DateTime.now().setZone('America/Vancouver').startOf('day')
+  return today > lastDay
+}
 
-  const expDate = toVancouverDateTime(expiryDate)
-  const today = DateTime.now().setZone('America/Vancouver')
-  return today.diff(expDate, 'years').years > RENEWAL_CLOSED_THRESHOLD_YEARS
+// Check if renewal period is closed (the renewal window has closed for an expired registration)
+export function isRenewalPeriodClosed (registration: ApiRegistrationResp): boolean {
+  const { status, expiryDate } = registration
+  return status === RegistrationStatus.EXPIRED && hasRenewalWindowClosed(expiryDate)
 }

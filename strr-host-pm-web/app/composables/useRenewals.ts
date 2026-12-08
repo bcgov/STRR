@@ -1,5 +1,9 @@
 import { DateTime } from 'luxon'
 
+// The API sends timestamps in UTC, sometimes with no offset, so read a string without one as UTC, not browser time
+const toVancouverDateTime = (date: string): DateTime =>
+  DateTime.fromISO(date, { zone: 'utc' }).setZone('America/Vancouver')
+
 // Registration Renewals composable
 export const useRenewals = () => {
   const permitStore = useHostPermitStore()
@@ -14,23 +18,27 @@ export const useRenewals = () => {
   const renewalDraftId = ref('')
   const renewalPaymentPendingId = ref('')
 
-  /** Checks if 3 years past since expiry date and renewal is closed for a registration. */
+  /**
+   * Checks if the renewal window has closed for an expired registration. Same rule as the API's RenewalWindow: the
+   * window's last day is the expiry's Vancouver date plus 3 years, and it closes at the end of that Vancouver day.
+   * TODO: use base-web's hasRenewalWindowClosed (added in REGBACKLOG-391) instead, once it is on base-web main, which
+   * this app builds against.
+   */
   const checkIsRenewalPeriodClosed = (
     reg: Partial<RegistrationRecord> | ApiRegistrationResp | HostRegistrationResp | null | undefined
   ): boolean => {
-    if (!reg?.expiryDate) {
+    if (!reg?.expiryDate || reg.status !== RegistrationStatus.EXPIRED) {
       return false
     }
-    const isRegExpired = reg.status === RegistrationStatus.EXPIRED
-    const expDate = DateTime.fromISO(reg.expiryDate).setZone('America/Vancouver')
+    const expDate = toVancouverDateTime(reg.expiryDate)
     if (!expDate.isValid) {
       return false
     }
-    const today = DateTime.now().setZone('America/Vancouver')
-    return today.diff(expDate, 'years').years > 3 && isRegExpired
+    const lastDay = expDate.startOf('day').plus({ years: 3 })
+    return DateTime.now().setZone('America/Vancouver').startOf('day') > lastDay
   }
 
-  // check if 3 years past since expiry date and renewal is closed
+  // check if the renewal window has closed
   const isRenewalPeriodClosed = computed((): boolean => {
     return checkIsRenewalPeriodClosed(registration.value)
   })
@@ -51,7 +59,7 @@ export const useRenewals = () => {
     if (!expiryDate) {
       return 0
     }
-    const expDate = DateTime.fromISO(expiryDate).setZone('America/Vancouver')
+    const expDate = toVancouverDateTime(expiryDate)
     if (!expDate.isValid) {
       return 0
     }

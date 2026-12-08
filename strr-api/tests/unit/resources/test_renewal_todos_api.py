@@ -34,14 +34,23 @@ def test_todos_window_is_open(client, renewal_headers, make_registration):
 @pytest.mark.parametrize(
     "status, seconds_after_window_start, renew_offered",
     [
-        (Application.Status.PAID, 0, False),  # submitted as the window opened
-        (Application.Status.FULL_REVIEW_APPROVED, 86400, False),  # submitted in this window
-        (Application.Status.PAID, -1, True),  # submitted before this window, eg for the previous one
+        (Application.Status.PAID, 0, False),  # in progress, submitted as the window opened
+        (Application.Status.PAID, -1, False),  # in progress, submitted before this window: a new one would get 409
+        (Application.Status.ADDITIONAL_INFO_REQUESTED, -30 * 86400, False),
+        (Application.Status.NOC_PENDING, -1, False),
+        (Application.Status.FULL_REVIEW_APPROVED, 86400, False),  # approved, submitted in this window
+        (Application.Status.AUTO_APPROVED, 0, False),
+        (Application.Status.PROVISIONAL_REVIEW, 0, False),  # approved provisionally, in this window
+        (Application.Status.FULL_REVIEW_APPROVED, -1, True),  # approved, submitted before this window
+        (Application.Status.PROVISIONALLY_APPROVED, -1, True),
+        (Application.Status.PROVISIONAL_REVIEW, -1, True),  # approved provisionally, before this window
+        (Application.Status.PROVISIONAL_REVIEW_NOC_PENDING, -1, True),
+        (Application.Status.PROVISIONAL_REVIEW_NOC_EXPIRED, -1, True),
         (Application.Status.DECLINED, 86400, True),  # declined: the host can renew again
         (Application.Status.PROVISIONALLY_DECLINED, 86400, True),
     ],
 )
-def test_todos_renew_hidden_only_after_a_submission_in_this_window(
+def test_todos_renew_hidden_while_in_progress_or_approved_in_this_window(
     client, renewal_headers, make_registration, make_renewal, status, seconds_after_window_start, renew_offered
 ):
     registration = make_registration(20)

@@ -302,10 +302,8 @@ class Registration(Versioned, BaseModel):
         from strr_api.models.application import Application
 
         sub_status_conditions = []
-        needs_latest_app = bool(filter_criteria.approval_methods) or filter_criteria.review_renew is True
-        needs_renewal_regs = filter_criteria.review_renew is True or (
-            bool(filter_criteria.approval_methods) and filter_criteria.examiner_reviewed is False
-        )
+        needs_latest_app = bool(filter_criteria.approval_methods)
+        needs_renewal_regs = bool(filter_criteria.approval_methods) and filter_criteria.examiner_reviewed is not True
 
         latest_app = None
         if needs_latest_app:
@@ -336,6 +334,11 @@ class Registration(Versioned, BaseModel):
             )
             query = query.outerjoin(renewal_regs, renewal_regs.c.registration_id == Registration.id)
 
+        # Built once and shared: the Approved filter excludes the rows that the Review Renew filter selects.
+        review_renew_condition = None
+        if filter_criteria.approval_methods or filter_criteria.review_renew is True:
+            query, review_renew_condition = cls._review_renew_condition(query)
+
         if filter_criteria.approval_methods:
             sub_status_conditions.append(
                 cls._approval_method_condition(
@@ -343,6 +346,7 @@ class Registration(Versioned, BaseModel):
                     filter_criteria.examiner_reviewed,
                     latest_app=latest_app,
                     renewal_regs=renewal_regs,
+                    review_renew_condition=review_renew_condition,
                 )
             )
         if filter_criteria.noc_statuses:
@@ -350,7 +354,7 @@ class Registration(Versioned, BaseModel):
         if filter_criteria.is_set_aside is True:
             sub_status_conditions.append(Registration.is_set_aside == db.true())
         if filter_criteria.review_renew is True:
-            sub_status_conditions.append(cls._review_renew_condition(latest_app=latest_app, renewal_regs=renewal_regs))
+            sub_status_conditions.append(review_renew_condition)
         return query, sub_status_conditions
 
     @classmethod
@@ -639,14 +643,24 @@ class Registration(Versioned, BaseModel):
         return query
 
     @classmethod
-    def _approval_method_condition(
+    def _approval_method_condition(  # pylint: disable=too-many-arguments
         cls,
         approval_methods: list[str],
         examiner_reviewed: bool | None = None,
         latest_app=None,
         renewal_regs=None,
+        review_renew_condition=None,
     ):
-        """Build SQL condition for filtering by latest application status and review state."""
+        """Build SQL condition for filtering by latest application status and review state.
+
+        The conditions match the examiner dashboard's row labels, so a row is only returned by the filter that has
+        its label:
+        - Approved (examiner_reviewed=True): AUTO_APPROVED/FULL_REVIEW_APPROVED, or provisional with a decision
+        - Review (examiner_reviewed=False): provisional with no decision and no filed renewal
+        - both (examiner_reviewed=None): either of the above
+        Review Renew takes precedence over Approved, so registrations matching review_renew_condition are left out of
+        the approved conditions. Review needs no such exclusion: a registration with a filed renewal never matches it.
+        """
         from strr_api.models.application import Application
 
         latest_app_status = (
@@ -654,10 +668,6 @@ class Registration(Versioned, BaseModel):
             if latest_app is not None
             else cls._latest_application_field_subquery(Application, Application.status)
         )
-        approval_status_condition = latest_app_status.in_(approval_methods)
-        if examiner_reviewed is None:
-            return approval_status_condition
-
         latest_app_decider = (
             latest_app.c.decider_id
             if latest_app is not None
@@ -680,6 +690,9 @@ class Registration(Versioned, BaseModel):
             if renewal_regs is not None
             else db.not_(cls._has_renewal_filed_condition())
         )
+        not_review_renew_condition = (
+            db.not_(review_renew_condition) if review_renew_condition is not None else db.true()
+        )
 
         # examinerReviewed only applies to provisional workflow statuses.
         provisional_statuses = {
@@ -692,54 +705,60 @@ class Registration(Versioned, BaseModel):
         filter_conditions = []
         if terminal_approval_methods:
             # AUTO_APPROVED/FULL_REVIEW_APPROVED are approved regardless of decider.
-            filter_conditions.append(latest_app_status.in_(terminal_approval_methods))
+            filter_conditions.append(
+                db.and_(latest_app_status.in_(terminal_approval_methods), not_review_renew_condition)
+            )
 
         if provisional_approval_methods:
             provisional_status_condition = latest_app_status.in_(provisional_approval_methods)
-            filter_conditions.append(
-                db.and_(provisional_status_condition, reviewed_condition)
-                if examiner_reviewed
-                else db.and_(
-                    provisional_status_condition,
-                    not_reviewed_condition,
-                    no_renewal_condition,
+            if examiner_reviewed is not False:
+                filter_conditions.append(
+                    db.and_(provisional_status_condition, reviewed_condition, not_review_renew_condition)
                 )
-            )
+            if examiner_reviewed is not True:
+                filter_conditions.append(
+                    db.and_(provisional_status_condition, not_reviewed_condition, no_renewal_condition)
+                )
 
         if not filter_conditions:
             return db.false()
         return db.or_(*filter_conditions)
 
     @classmethod
-    def _review_renew_condition(cls, latest_app=None, renewal_regs=None):
-        """Build SQL condition for renewals requiring human review.
+    def _review_renew_condition(cls, query):
+        """Join the renewals awaiting review and return the query with the SQL condition for them.
 
-        A registration matches when all are true:
-        - a renewal is filed
-        - no registration level or latest application decision exists yet
-        - latest application is still in provisional review queue
+        A registration matches when both are true:
+        - no registration level decision exists
+        - one of its renewals is in the provisional review queue with no decision
+
+        The renewal is looked for among all of the registration's renewals, not only its latest application, so a
+        newer renewal (even a draft) doesn't hide an older one that still awaits review.
         """
+        # pylint: disable=import-outside-toplevel
+        from strr_api.enums.enum import ApplicationType
         from strr_api.models.application import Application
 
-        provisional_statuses = [
-            Application.Status.PROVISIONALLY_APPROVED.value,
-            Application.Status.PROVISIONAL_REVIEW.value,
-        ]
-        latest_app_decider = (
-            latest_app.c.decider_id
-            if latest_app is not None
-            else cls._latest_application_field_subquery(Application, Application.decider_id)
+        pending_renewal_regs = (
+            select(Application.registration_id.label("registration_id"))
+            .where(
+                Application.registration_id.isnot(None),
+                Application.type == ApplicationType.RENEWAL.value,
+                Application.status.in_(
+                    [
+                        Application.Status.PROVISIONALLY_APPROVED.value,
+                        Application.Status.PROVISIONAL_REVIEW.value,
+                    ]
+                ),
+                Application.decider_id.is_(None),
+            )
+            .distinct()
+            .subquery("pending_renewal_regs")
         )
-        has_renewal = (
-            renewal_regs.c.registration_id.isnot(None)
-            if renewal_regs is not None
-            else cls._has_renewal_filed_condition()
-        )
-        return db.and_(
-            has_renewal,
+        query = query.outerjoin(pending_renewal_regs, pending_renewal_regs.c.registration_id == Registration.id)
+        return query, db.and_(
             Registration.decider_id.is_(None),
-            latest_app_decider.is_(None),
-            cls._approval_method_condition(provisional_statuses, latest_app=latest_app, renewal_regs=renewal_regs),
+            pending_renewal_regs.c.registration_id.isnot(None),
         )
 
     @classmethod
