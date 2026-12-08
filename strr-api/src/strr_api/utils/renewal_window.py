@@ -34,18 +34,18 @@ DAYS_BEFORE_EXPIRY_BY_TYPE = {
 YEARS_AFTER_EXPIRY = 3
 
 
-def get_days_before_expiry(registration_type: str | RegistrationType) -> int:
-    """Return how many days before expiry the renewal window opens for the registration type."""
-    type_value = registration_type.value if isinstance(registration_type, RegistrationType) else registration_type
-    return DAYS_BEFORE_EXPIRY_BY_TYPE.get(type_value, DEFAULT_DAYS_BEFORE_EXPIRY)
-
-
 @dataclass(frozen=True)
 class RenewalWindow:
     """Renewal window of a registration. The dates are Vancouver calendar dates, and the end date is inclusive."""
 
     start_date: date
     end_date: date
+
+    @staticmethod
+    def days_before_expiry(registration_type: str | RegistrationType) -> int:
+        """Return how many days before expiry the renewal window opens for the registration type."""
+        type_value = registration_type.value if isinstance(registration_type, RegistrationType) else registration_type
+        return DAYS_BEFORE_EXPIRY_BY_TYPE.get(type_value, DEFAULT_DAYS_BEFORE_EXPIRY)
 
     @classmethod
     def for_registration(cls, registration) -> "RenewalWindow":
@@ -55,7 +55,7 @@ class RenewalWindow:
             expiry = expiry.replace(tzinfo=timezone.utc)
         expiry_date = DateUtil.as_legislation_timezone(expiry).date()
         return cls(
-            start_date=expiry_date - timedelta(days=get_days_before_expiry(registration.registration_type)),
+            start_date=expiry_date - timedelta(days=cls.days_before_expiry(registration.registration_type)),
             end_date=expiry_date + relativedelta(years=YEARS_AFTER_EXPIRY),
         )
 
