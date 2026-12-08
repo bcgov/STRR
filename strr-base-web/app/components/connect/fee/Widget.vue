@@ -4,6 +4,7 @@ const {
   feeOptions,
   fees,
   placeholderFeeItem,
+  isPlaceholderFeeSet,
   total,
   totalServiceFees,
   totalFutureEffectiveFees,
@@ -118,9 +119,10 @@ const getItemFee = (feeItem: ConnectFeeItem) => {
           />
           <ConnectFeeExtraFee
             v-if="feeOptions.showServiceFees"
+            data-testid="fee-service"
             :description="$t('ConnectFeeWidget.feeSummary.serviceFees')"
             :fee="isPlaceholderActive ? placeholderFeeItem.serviceFees : totalServiceFees"
-            show-fee-value
+            :show-fee-value="!isPlaceholderActive || isPlaceholderFeeSet"
           />
           <ConnectFeeExtraFee
             v-if="feeOptions.showPst"
@@ -130,9 +132,10 @@ const getItemFee = (feeItem: ConnectFeeItem) => {
           />
           <ConnectFeeExtraFee
             v-if="feeOptions.showGst"
+            data-testid="fee-gst"
             :description="$t('ConnectFeeWidget.feeSummary.gst')"
-            :fee="totalGst"
-            :show-fee-value="isPlaceholderActive"
+            :fee="isPlaceholderActive ? placeholderFeeItem.tax.gst : totalGst"
+            :show-fee-value="!isPlaceholderActive || isPlaceholderFeeSet"
           />
         </div>
         <div class="flex flex-row items-end justify-between border-y border-gray-300 p-3">

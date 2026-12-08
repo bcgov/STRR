@@ -164,7 +164,8 @@ mockNuxtImport('useConnectFeeStore', () => () => ({
   initAlternatePaymentMethod: vi.fn().mockResolvedValue(undefined),
   removeFee: vi.fn(),
   setPlaceholderFilingTypeCode: vi.fn(),
-  setPlaceholderServiceFee: vi.fn()
+  setPlaceholderServiceFee: vi.fn(),
+  setPlaceholderGst: vi.fn()
 }))
 
 vi.mock('@/composables/useHostPmModals', () => ({

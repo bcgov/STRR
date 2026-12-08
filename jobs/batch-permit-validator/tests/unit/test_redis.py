@@ -1,10 +1,11 @@
 import redis
+from strr_test_utils.redis_fixtures import REDIS_IMAGE
 from testcontainers.redis import RedisContainer
 
 
 def test_redis_connection():
     """Check the simple container starts and stops automatically."""
-    with RedisContainer(image="redis:latest") as redis_container:
+    with RedisContainer(image=REDIS_IMAGE) as redis_container:
         # Get the connection client, which uses mapped ports to connect reliably
         redis_client: redis.Redis = redis_container.get_client()
 
