@@ -15,12 +15,12 @@ terraform {
 }
 
 variable "environment" {
-  description = "Resource-owning environment; UAT shares TEST resources."
+  description = "Environment that owns the email topics and subscriptions."
   type        = string
   default     = "dev"
 
   validation {
-    condition     = contains(["dev", "test", "sandbox", "prod"], var.environment)
+    condition     = contains(["dev", "test", "uat", "prod"], var.environment)
     error_message = "Use a configured resource-owning environment."
   }
 }

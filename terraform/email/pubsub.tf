@@ -29,9 +29,7 @@ resource "google_pubsub_subscription" "emailer" {
   push_config {
     push_endpoint = local.config.email.push_endpoint
 
-    attributes = {
-      x-goog-version = "v1"
-    }
+    attributes = lookup(local.config.email, "push_attributes", { "x-goog-version" = "v1" })
 
     oidc_token {
       service_account_email = "sa-pubsub@${local.project_id}.iam.gserviceaccount.com"

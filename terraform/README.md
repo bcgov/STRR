@@ -8,7 +8,7 @@ come from the [environment configuration](https://github.com/bcgov/STRR/tree/Jac
 | --- | --- | --- | --- |
 | DEV | `bcrbk9-dev` | `dev` | api, email, validation |
 | TEST | `bcrbk9-test` | `test` | api, email, validation |
-| UAT | `bcrbk9-test` | `test` | api, email (shared with TEST) |
+| UAT | `bcrbk9-test` | `test` (api), `uat` (email) | api, email |
 | Sandbox | `bcrbk9-tools` | `sandbox` | validation |
 | PROD | `bcrbk9-prod` | `prod` | api, email, validation |
 
@@ -16,9 +16,9 @@ The roots stay together under `terraform/` because the batch job and listener sh
 An infrastructure-only change can run Terraform without rebuilding the applications.
 
 State stays in `strr-tools-terraform-state`, under `strr/<owner>/<root>`.
-Existing DEV prefixes are unchanged. UAT uses TEST's document bucket and email
-topic, so both targets use the same state and concurrency lock. They continue
-routing email to the TEST service. UAT's unconfigured batch resources and
+Existing DEV prefixes are unchanged. UAT uses TEST's document bucket, so both API targets use the same state and lock.
+UAT email has its own topics, subscription and service in the TEST project.
+It uses a separate state at `strr/uat/email`. UAT's unconfigured batch resources and
 sandbox's unconfigured document/email resources are not provisioned here.
 
 Optional resources preserve existing differences: only DEV has an email DLQ receiver; TEST and
@@ -46,7 +46,7 @@ blocks that deployment. Feature/hotfix/release deployment behavior is unchanged.
 Validate DEV first. After each target's access, bootstrap and runtime checks pass,
 add it to the repository variable `STRR_TERRAFORM_ENVIRONMENTS` (a JSON array,
 default `["dev"]`). For example, `["dev","test","uat"]` enables those application
-CD targets. Enabling UAT covers its shared API/email resources only. Unsupported
+CD targets. Enabling UAT covers the shared document bucket and UAT's own email resources. Unsupported
 root/target combinations are skipped by application CD and rejected by manual
 Terraform runs. This setting enables routing; it does not grant cloud access.
 
@@ -64,8 +64,8 @@ existing IAM process. Do not use the DEV environment to bypass PROD approval.
    substituting the selected environment's configured log bucket. Confirm
    environment-specific routing against a live plan before bootstrap.
 2. After review and merge, run `STRR Terraform` from protected `main`, selecting
-   the target, root and `bootstrap`. Repeat for each configured root. UAT shares
-   TEST's state, so do not adopt those resources a second time elsewhere.
+   the target, root and `bootstrap`. Repeat for each configured root. Adopt the shared TEST/UAT
+   document bucket once. Adopt UAT email separately.
 3. Bootstrap imports missing resources into state without changing them, then
    replans. Only bucket logging, versioning and lifecycle updates are allowed;
    other resources must be unchanged. A failed import stops before apply and can

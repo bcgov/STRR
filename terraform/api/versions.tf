@@ -15,7 +15,7 @@ terraform {
 }
 
 variable "environment" {
-  description = "Resource-owning environment; UAT shares TEST resources."
+  description = "Environment that owns the document bucket. UAT uses the TEST bucket."
   type        = string
   default     = "dev"
 

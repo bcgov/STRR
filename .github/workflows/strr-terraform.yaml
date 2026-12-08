@@ -58,7 +58,7 @@ jobs:
       matrix:
         stack: ${{ fromJSON(inputs.stack && format('["{0}"]', inputs.stack) || '["api","email","validation"]') }}
     concurrency:
-      group: strr-terraform-${{ inputs.target == 'uat' && 'test' || inputs.target || 'dev' }}-${{ matrix.stack }}
+      group: strr-terraform-${{ inputs.target == 'uat' && matrix.stack == 'api' && 'test' || inputs.target || 'dev' }}-${{ matrix.stack }}
       queue: max
       cancel-in-progress: false
     runs-on: ubuntu-latest
@@ -71,7 +71,7 @@ jobs:
 
     env:
       TF_TARGET: ${{ inputs.target || 'dev' }}
-      TF_VAR_environment: ${{ inputs.target == 'uat' && 'test' || inputs.target || 'dev' }}
+      TF_VAR_environment: ${{ inputs.target == 'uat' && matrix.stack == 'api' && 'test' || inputs.target || 'dev' }}
       TF_STACK: ${{ matrix.stack }}
       TF_ACTION: ${{ inputs.action || 'apply' }}
       TF_IN_AUTOMATION: "true"

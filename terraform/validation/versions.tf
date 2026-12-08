@@ -15,7 +15,7 @@ terraform {
 }
 
 variable "environment" {
-  description = "Resource-owning environment; UAT shares TEST resources."
+  description = "Environment that owns the batch validation resources."
   type        = string
   default     = "dev"
 

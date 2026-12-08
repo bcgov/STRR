@@ -71,7 +71,7 @@ class TerraformRunnerTest(unittest.TestCase):
         steps = {step["name"]: step for step in job["steps"]}
         self.assertEqual(job["environment"], "${{ inputs.target || 'dev' }}")
         owner = job["env"]["TF_VAR_environment"]
-        self.assertEqual(owner, "${{ inputs.target == 'uat' && 'test' || inputs.target || 'dev' }}")
+        self.assertEqual(owner, "${{ inputs.target == 'uat' && matrix.stack == 'api' && 'test' || inputs.target || 'dev' }}")
         self.assertEqual(job["concurrency"]["group"], "strr-terraform-" + owner + "-${{ matrix.stack }}")
         self.assertIn('-backend-config="prefix=strr/$TF_VAR_environment/$TF_STACK"', steps["Terraform init"]["run"])
         # The same file selects the provider project and the policy's allowed project.

@@ -44,6 +44,25 @@ run "preserve_test_resources" {
   }
 }
 
+run "keep_uat_email_separate_from_test" {
+  command = plan
+  variables {
+    environment = "uat"
+  }
+  assert {
+    condition = (
+      google_pubsub_topic.emailer.project == "bcrbk9-test" &&
+      google_pubsub_topic.emailer.name == "strr-emailer-uat" &&
+      google_pubsub_topic.emailer_dlq.name == "strr-emailer-dlq-uat" &&
+      google_pubsub_subscription.emailer.name == "strr-emailer-uat" &&
+      google_pubsub_subscription.emailer.push_config[0].push_endpoint == "https://strr-email-uat-5g4775umoq-nn.a.run.app" &&
+      length(google_pubsub_subscription.emailer.push_config[0].attributes) == 0 &&
+      length(google_pubsub_subscription.emailer_dlq) == 0
+    )
+    error_message = "Keep UAT email on its own topics, subscription and endpoint in the TEST project."
+  }
+}
+
 run "preserve_prod_resources" {
   command = plan
   variables {
