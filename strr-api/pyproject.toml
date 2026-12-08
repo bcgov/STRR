@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "strr-api"
-version = "0.3.49"
+version = "0.3.50"
 description = ""
 authors = ["thorwolpert <thor@wolpert.ca>"]
 license = "BSD 3-Clause"

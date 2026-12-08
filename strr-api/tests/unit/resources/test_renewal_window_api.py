@@ -150,3 +150,72 @@ def test_renewal_is_refused_after_window_closes(
         assert rv.json["errorCode"] == "RENEWAL_WINDOW_CLOSED"
         assert Application.query.filter_by(registration_id=registration.id).count() == 0
     assert mock_invoice.call_count == int(accepted and not is_draft)
+
+
+@pytest.mark.parametrize(
+    "status, conflict",
+    [
+        (Application.Status.DRAFT, True),
+        (Application.Status.PAID, True),
+        (Application.Status.FULL_REVIEW, True),
+        (Application.Status.NOC_PENDING, True),
+        (Application.Status.PROVISIONAL_REVIEW, False),  # approved provisionally: the registration was extended
+        (Application.Status.PROVISIONAL_REVIEW_NOC_PENDING, False),
+        (Application.Status.PROVISIONAL_REVIEW_NOC_EXPIRED, False),
+        (Application.Status.AUTO_APPROVED, False),
+        (Application.Status.DECLINED, False),
+    ],
+)
+@patch("strr_api.services.strr_pay.create_invoice", return_value=MOCK_INVOICE_RESPONSE)
+def test_new_renewal_is_refused_only_while_one_is_in_progress(
+    mock_invoice, client, renewal_headers, make_registration, make_renewal, status, conflict
+):
+    with open(HOST_REGISTRATION) as f:
+        base_json = json.load(f)
+    registration = make_registration(20)
+    make_renewal(registration, status)  # eg the previous cycle's renewal
+    payload = host_renewal_application_json(registration.id, base_json=base_json)
+
+    rv = client.post("/applications", json=payload, headers={**renewal_headers, "isDraft": True})
+
+    assert rv.status_code == (HTTPStatus.CONFLICT if conflict else HTTPStatus.OK)
+    if conflict:
+        assert rv.json["errorCode"] == "RENEWAL_ALREADY_IN_PROGRESS"
+    assert Application.query.filter_by(registration_id=registration.id).count() == (1 if conflict else 2)
+
+
+@pytest.mark.parametrize(
+    "other_status, conflict",
+    [
+        (None, False),  # no other renewal: the draft isn't its own conflict
+        (Application.Status.DRAFT, True),
+        (Application.Status.PAYMENT_DUE, True),
+        (Application.Status.PAID, True),
+        (Application.Status.PROVISIONAL_REVIEW, False),
+        (Application.Status.DECLINED, False),
+    ],
+)
+@patch("strr_api.services.strr_pay.create_invoice", return_value=MOCK_INVOICE_RESPONSE)
+def test_draft_is_submitted_only_while_no_other_renewal_is_in_progress(
+    mock_invoice, client, renewal_headers, make_registration, make_renewal, other_status, conflict
+):
+    with open(HOST_REGISTRATION) as f:
+        base_json = json.load(f)
+    registration = make_registration(20)
+    payload = host_renewal_application_json(registration.id, base_json=base_json)
+    draft_headers = {**renewal_headers, "isDraft": True}
+    rv = client.post("/applications", json=payload, headers=draft_headers)
+    assert rv.status_code == HTTPStatus.OK
+    number = rv.json["header"]["applicationNumber"]
+    if other_status:
+        make_renewal(registration, other_status)  # eg a renewal started before the check existed
+
+    # Saving the draft is never refused; submitting it is, while another renewal is in progress
+    assert client.put(f"/applications/{number}", json=payload, headers=draft_headers).status_code == HTTPStatus.OK
+    rv = client.put(f"/applications/{number}", json=payload, headers=renewal_headers)
+
+    assert rv.status_code == (HTTPStatus.CONFLICT if conflict else HTTPStatus.OK)
+    if conflict:
+        assert rv.json["errorCode"] == "RENEWAL_ALREADY_IN_PROGRESS"
+        assert Application.find_by_application_number(number).status == Application.Status.DRAFT
+    assert mock_invoice.call_count == int(not conflict)
