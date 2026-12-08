@@ -857,6 +857,27 @@ describe('Examiner Dashboard Page', () => {
 
     // Newest application first, as the API sends them
     it.each([
+      { renewalStatus: ApplicationStatus.DRAFT, decider: {}, expected: 'Review' },
+      { renewalStatus: ApplicationStatus.PAYMENT_DUE, decider: {}, expected: 'Review' },
+      { renewalStatus: ApplicationStatus.DRAFT, decider: { username: 'examiner1' }, expected: 'Approved' }
+    ])('shows $expected when a newer renewal is $renewalStatus', ({ renewalStatus, decider, expected }) => {
+      const reg = {
+        ...mockHostRegistration,
+        header: {
+          ...mockHostRegistration.header,
+          decider,
+          applications: [
+            { applicationType: 'renewal', applicationStatus: renewalStatus, decider: {} },
+            { applicationType: 'registration', applicationStatus: ApplicationStatus.PROVISIONAL_REVIEW, decider: {} }
+          ]
+        }
+      }
+
+      expect(wrapper.vm.getRegistrationSubStatus(reg)).toBe(expected)
+      expect(wrapper.vm.shouldShowRenewalBadge(reg)).toBe(false)
+    })
+
+    it.each([
       { newer: ApplicationStatus.DRAFT, decider: {} },
       { newer: ApplicationStatus.PAYMENT_DUE, decider: {} },
       { newer: ApplicationStatus.AUTO_APPROVED, decider: {} },

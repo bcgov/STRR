@@ -264,9 +264,18 @@ const getRegistrationNocStatusDisplay = (nocStatus: RegistrationNocStatus | unde
   return t(`registrationNocStatus.${nocStatus}`)
 }
 
-/** Newest application first (matches API RegistrationSerializer application_date desc). */
+const UNFILED_APPLICATION_STATUSES: string[] = [ApplicationStatus.DRAFT, ApplicationStatus.PAYMENT_DUE]
+
+/**
+ * Filed applications, newest first (matches API RegistrationSerializer application_date desc). Like the API's
+ * sub-status filters, this leaves out drafts and unpaid applications, so a host starting a renewal doesn't change
+ * the registration's sub-status.
+ */
+const getFiledRegistrationApplications = (reg: HousRegistrationResponse) =>
+  (reg.header?.applications ?? []).filter(app => !UNFILED_APPLICATION_STATUSES.includes(app.applicationStatus))
+
 const getLatestRegistrationApplication = (reg: HousRegistrationResponse) =>
-  reg.header?.applications?.[0]
+  getFiledRegistrationApplications(reg)[0]
 
 const getLatestRegistrationApplicationStatus = (reg: HousRegistrationResponse): ApplicationStatus | undefined => {
   return getLatestRegistrationApplication(reg)?.applicationStatus as ApplicationStatus | undefined
