@@ -10,10 +10,16 @@ connects to, in CLOUDSQL_INSTANCE_CONNECTION_NAME (IAM connector) or DATABASE_UN
 
 A renewal is only deleted if its id and application number both match a listed renewal, and it is still an unpaid
 renewal (PAYMENT_DUE, invoice CREATED), it was submitted before its registration's renewal window opened, and it
-hasn't been saved since the export. The window check doesn't depend on when the migration runs, so a renewal whose
-window has opened since the export is still deleted. Any listed renewal that doesn't qualify, for example because it
-was paid in the meantime, is kept, and its id and status are printed for follow-up. Deleting interactions also
-deletes their recipients (ON DELETE CASCADE).
+hasn't changed since the export. A renewal has changed if it was saved again (application_date) or a row referencing
+it was added (an event, examiner note, interaction, LTSA record, notice of consideration or auto-approval record):
+edits such as an examiner's unit address change or a document upload don't touch application_date, but each one adds
+an event. The window check doesn't depend on when the migration runs, so a renewal whose window has opened since the
+export is still deleted. Any listed renewal that doesn't qualify, for example because it was paid in the meantime, is
+kept, and its id and status are printed for follow-up. Deleting interactions also deletes their recipients
+(ON DELETE CASCADE).
+
+The listed renewals are locked (FOR UPDATE) when they're checked, so a payment can't be recorded between the check
+and the delete: the pay listener waits for the migration to finish, and then finds the renewal deleted.
 
 Revision ID: 3b5f3dc887bd
 Revises: e72d041c55bd
@@ -104,31 +110,49 @@ SELECT a.id, a.application_number, a.status, a.payment_status_code,
        a.type = 'renewal'
        AND a.status = 'PAYMENT_DUE'
        AND a.payment_status_code = 'CREATED'
-       AND a.application_date <= CAST(:exported_at AS timestamptz)
        AND a.application_date < (
            ((r.expiry_date AT TIME ZONE 'UTC' AT TIME ZONE 'America/Vancouver')::date
             - CASE WHEN r.registration_type = 'STRATA_HOTEL' THEN 60 ELSE 40 END
            )::timestamp AT TIME ZONE 'America/Vancouver'
-       ) AS qualifies
+       ) AS qualifies,
+       a.application_date > CAST(:exported_at AS timestamptz)
+       OR EXISTS (SELECT 1 FROM events e
+                  WHERE e.application_id = a.id AND e.created_date > CAST(:exported_at AS timestamptz))
+       OR EXISTS (SELECT 1 FROM examiner_notes n
+                  WHERE n.application_id = a.id AND n.created_at > CAST(:exported_at AS timestamptz))
+       OR EXISTS (SELECT 1 FROM interactions i
+                  WHERE i.application_id = a.id AND i.created_at > CAST(:exported_at AS timestamptz))
+       OR EXISTS (SELECT 1 FROM notice_of_consideration c
+                  WHERE c.application_id = a.id AND c.creation_date > CAST(:exported_at AS timestamptz))
+       -- ltsa and auto_approval_records store UTC without a time zone
+       OR EXISTS (SELECT 1 FROM ltsa l
+                  WHERE l.application_id = a.id
+                    AND l.creation_date > CAST(:exported_at AS timestamptz) AT TIME ZONE 'UTC')
+       OR EXISTS (SELECT 1 FROM auto_approval_records aa
+                  WHERE aa.application_id = a.id
+                    AND aa.creation_date > CAST(:exported_at AS timestamptz) AT TIME ZONE 'UTC')
+       AS changed
 FROM unnest(CAST(:ids AS integer[]), CAST(:numbers AS text[])) AS listed(id, application_number)
 JOIN application a USING (id, application_number)
 JOIN registrations r ON r.id = a.registration_id
+FOR UPDATE OF a
 """
 
 
 def find_renewals(connection, renewals, exported_at) -> tuple[list[int], list[str]]:
-    """Return the ids of the listed renewals to delete, and a description of each listed renewal to keep."""
+    """Lock the listed renewals; return the ids of those to delete, and a description of each one to keep."""
     params = {
         "ids": [renewal_id for renewal_id, _ in renewals],
         "numbers": [number for _, number in renewals],
         "exported_at": exported_at,
     }
     found = connection.execute(sa.text(LISTED), params).all()
-    to_delete = [row.id for row in found if row.qualifies]
+    to_delete = [row.id for row in found if row.qualifies and not row.changed]
     kept = [
-        f"{row.id}/{row.application_number} ({row.status}, {row.payment_status_code})"
+        f"{row.id}/{row.application_number} ({row.status}, {row.payment_status_code}"
+        f"{', changed since export' if row.changed else ''})"
         for row in found
-        if not row.qualifies
+        if not row.qualifies or row.changed
     ]
     missing = {renewal_id for renewal_id, _ in renewals} - {row.id for row in found}
     kept += [f"{renewal_id} (not found)" for renewal_id in sorted(missing)]
