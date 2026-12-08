@@ -1,8 +1,8 @@
 /**
  * Helpers for unit tests of code that strr-base-web gets from @daxiom/nuxt-core-layer-test.
  *
- * REGBACKLOG-465 moves that code into strr-base-web. These helpers load each file from wherever Nuxt would:
- * strr-base-web's own app/ first, then the layer package. The same tests therefore run before and after the move.
+ * These helpers load each file from wherever Nuxt would: strr-base-web's own app/ first, then the layer package.
+ * The same tests therefore still run if that code is ever moved into strr-base-web.
  */
 import { existsSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -43,10 +43,9 @@ export async function stubEnums () {
     .map(dir => join(dir, 'enums'))
     .filter(existsSync)
     .flatMap(dir => readdirSync(dir).filter(file => file.endsWith('.ts'))))
-  for (const file of files) {
-    for (const [name, value] of Object.entries(await importLayerFile(`enums/${file}`))) {
-      vi.stubGlobal(name, value)
-    }
+  const modules = await Promise.all([...files].map(file => importLayerFile(`enums/${file}`)))
+  for (const [name, value] of modules.flatMap(mod => Object.entries(mod))) {
+    vi.stubGlobal(name, value)
   }
 }
 

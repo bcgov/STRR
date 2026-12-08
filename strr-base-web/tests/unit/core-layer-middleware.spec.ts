@@ -32,7 +32,7 @@ describe('core layer global middleware', () => {
     expect(to.fullPath).toBe(expected)
   })
 
-  // existing bug, kept as-is by REGBACKLOG-465
+  // existing bug
   it('03.keycloak-params keeps the hash in the last query param too', () => {
     // the middleware parses everything after '?' as the query, including '#top'
     const to = routeTo('/en-CA/dashboard?code=c&idp=bcsc#top')

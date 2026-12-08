@@ -1,8 +1,8 @@
 /**
  * Collects what strr-base-web gets from its Nuxt layer(s), as Nuxt actually resolves it.
  *
- * Used by tests/unit/layer-contract.spec.ts to prove that moving @daxiom/nuxt-core-layer-test
- * into strr-base-web (REGBACKLOG-465) does not drop or change anything the layer provided.
+ * Used by tests/unit/layer-contract.spec.ts to check that strr-base-web keeps everything
+ * @daxiom/nuxt-core-layer-test provides, including if that code is ever moved into strr-base-web.
  *
  * Paths are normalized so the result is the same whether a file lives in the layer package or in
  * strr-base-web itself: every local layer root becomes "<layer>" and node_modules paths become "~/".
@@ -17,10 +17,9 @@
  */
 import { createHash } from 'node:crypto'
 import {
-  existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync
+  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync
 } from 'node:fs'
 import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -42,17 +41,24 @@ const envMode = args.has('--env=empty') ? 'empty' : 'names'
 const outFile = process.argv.find(arg => arg.startsWith('--out='))?.slice('--out='.length)
 const writeJson = (file, value) => writeFileSync(file, JSON.stringify(value, null, 2) + '\n')
 
+/** A new scratch directory under node_modules/.cache (git-ignored and private to this checkout). */
+function makeWorkDir () {
+  const cacheDir = join(rootDir, 'node_modules', '.cache', 'layer-contract')
+  mkdirSync(cacheDir, { recursive: true })
+  return mkdtempSync(join(cacheDir, 'run-'))
+}
+
 // --- environment: make runtime config deterministic -------------------------------------------
 
 /** Every process.env.X read by a local layer's nuxt.config, so we can pin it. */
 function envVarsReadBy (configFiles) {
   const names = new Set(['npm_package_name', 'npm_package_version'])
   for (const file of configFiles) {
-    for (const match of readFileSync(file, 'utf8').matchAll(/process\.env\.([A-Za-z0-9_]+)/g)) {
+    for (const match of readFileSync(file, 'utf8').matchAll(/process\.env\.(\w+)/g)) {
       names.add(match[1])
     }
   }
-  return [...names].sort()
+  return [...names].sort((a, b) => a.localeCompare(b))
 }
 
 function localLayerRoots () {
@@ -78,15 +84,28 @@ for (const name of pinnedEnv) {
 
 let buildDir = ''
 
+/**
+ * Replaces each path up to its last node_modules/ with "~/", so a dependency's file reads the same wherever
+ * pnpm stored it (e.g. ".../node_modules/.pnpm/nuxt@4.6.4_x/node_modules/nuxt/dist/a.js" becomes "~/nuxt/dist/a.js").
+ * A path starts after the last space or quote before it.
+ */
+function stripNodeModules (value) {
+  const marker = '/node_modules/'
+  let out = value
+  for (let at = out.lastIndexOf(marker); at !== -1; at = out.lastIndexOf(marker)) {
+    const start = Math.max(out.lastIndexOf(' ', at), out.lastIndexOf('\'', at), out.lastIndexOf('"', at)) + 1
+    out = out.slice(0, start) + '~/' + out.slice(at + marker.length)
+  }
+  return out
+}
+
 function normalizePath (value) {
   let out = value
   for (const root of layerRootSpellings) {
     out = out.split(root + sep).join('<layer>/').split(root).join('<layer>')
   }
   if (buildDir) { out = out.split(buildDir).join('<build>') }
-  out = out.replace(/[^\s'"]*\/node_modules\/\.pnpm\/[^/]+\/node_modules\//g, '~/')
-  out = out.replace(/[^\s'"]*\/node_modules\//g, '~/')
-  return out
+  return stripNodeModules(out)
 }
 
 /** JSON-safe, path-normalized copy of a value. */
@@ -104,7 +123,8 @@ function normalize (value, seen = new WeakSet()) {
     const items = value.map(v => normalize(v, seen))
     return items.filter((item, i) => items.findIndex(other => JSON.stringify(other) === JSON.stringify(item)) === i)
   }
-  return Object.fromEntries(Object.keys(value).sort().map(k => [k, normalize(value[k], seen)]))
+  const keys = Object.keys(value).sort((a, b) => a.localeCompare(b))
+  return Object.fromEntries(keys.map(k => [k, normalize(value[k], seen)]))
 }
 
 /** True if the file belongs to strr-base-web or the layer package (not to some other dependency). */
@@ -147,7 +167,7 @@ if (envMode === 'empty') {
 
 // --- full resolution ----------------------------------------------------------------------------
 
-buildDir = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'layer-contract-'))
+buildDir = makeWorkDir()
 const nuxt = await loadNuxt({
   cwd: rootDir,
   dev: false,
@@ -202,14 +222,14 @@ const appConfigs = await Promise.all(app.configs.map(file => jiti.import(file, {
 const appConfig = normalize(defuFn(...appConfigs, nuxt.options.appConfig || {}))
 
 // i18n: messages per locale, merged lowest-priority layer first, as @nuxtjs/i18n merges layer locale files
-const i18nMessages = {}
-for (const locale of nuxt.options.i18n.locales) {
-  const files = [...layers].reverse()
+const i18nMessages = Object.fromEntries(await Promise.all(nuxt.options.i18n.locales.map(async (locale) => {
+  const files = layers.toReversed()
     .map(layer => join(layer.root, 'i18n', 'locales', locale.file))
     .filter(existsSync)
   const messages = await Promise.all(files.map(file => jiti.import(file, { default: true })))
-  i18nMessages[locale.code] = normalize(defuFn(...messages.reverse()))
-}
+  // defu gives the first argument priority, so the highest-priority layer goes first
+  return [locale.code, normalize(defuFn(...messages.toReversed()))]
+})))
 
 // public assets: the file served at each path (highest-priority layer wins)
 const publicAssets = {}
@@ -262,15 +282,14 @@ const pick = (obj, paths) => Object.fromEntries(paths.map(p => [p.join('.'), get
 const loadRaw = file => (existsSync(file) ? jiti.import(file, { default: true }) : {})
 
 const layerAppConfig = await loadRaw(join(layerRoot, 'app', 'app.config.ts'))
-const layerMessages = {}
-for (const locale of nuxt.options.i18n.locales) {
-  layerMessages[locale.code] = await loadRaw(join(layerRoot, 'i18n', 'locales', locale.file))
-}
+const layerMessages = Object.fromEntries(await Promise.all(nuxt.options.i18n.locales.map(
+  async locale => [locale.code, await loadRaw(join(layerRoot, 'i18n', 'locales', locale.file))]
+)))
 const layerTailwind = await loadRaw(join(layerRoot, 'tailwind.config.ts'))
 const layerNuxtConfig = layers.find(l => l.root === layerRoot).config
 
 const fixture = {
-  $comment: `What ${LAYER_PACKAGE} provided to strr-base-web before it was moved in (REGBACKLOG-465). ` +
+  $comment: `What ${LAYER_PACKAGE} provides to strr-base-web as a layer. ` +
     'Generated by collect.mjs --write-fixture; do not edit by hand.',
   // the order of every local plugin and global middleware, which must not change
   pluginOrder: snapshot.plugins.filter(p => p.local).map(p => `${p.src.split('/').pop()} (${p.mode})`),
@@ -283,16 +302,24 @@ const fixture = {
   components: Object.fromEntries(Object.entries(snapshot.components)
     .filter(([, c]) => layerSource(c.path))
     .map(([name, c]) => [name, { mode: c.mode, global: c.global }])),
-  imports: Object.keys(snapshot.imports).filter(name => layerSource(snapshot.imports[name])).sort(),
+  imports: Object.keys(snapshot.imports)
+    .filter(name => layerSource(snapshot.imports[name]))
+    .sort((a, b) => a.localeCompare(b)),
   configSettings: Object.fromEntries(leafPaths(layerNuxtConfig)
     .map(p => p.join('.'))
     .filter(key => key in snapshot.configSettings)
     .map(key => [key, snapshot.configSettings[key]])),
   runtimeConfigDefaults: (await (async () => {
     const { execFileSync } = await import('node:child_process')
-    const out = join(mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'layer-contract-')), 'env.json')
-    execFileSync(process.execPath, [fileURLToPath(import.meta.url), '--env=empty', `--out=${out}`], { stdio: 'ignore' })
-    return JSON.parse(readFileSync(out, 'utf8')).runtimeConfigPublic
+    const workDir = makeWorkDir()
+    try {
+      const out = join(workDir, 'env.json')
+      const childArgs = [fileURLToPath(import.meta.url), '--env=empty', `--out=${out}`]
+      execFileSync(process.execPath, childArgs, { stdio: 'ignore' })
+      return JSON.parse(readFileSync(out, 'utf8')).runtimeConfigPublic
+    } finally {
+      rmSync(workDir, { recursive: true, force: true })
+    }
   })()),
   cssFiles: snapshot.cssFiles,
   appConfig: pick(snapshot.appConfig, leafPaths(normalize(layerAppConfig))),

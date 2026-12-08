@@ -1,15 +1,14 @@
 // @vitest-environment node
 /**
- * Checks that strr-base-web still gets everything @daxiom/nuxt-core-layer-test gave it, resolved the same way,
- * whether those files come from the layer package or have been moved into strr-base-web (REGBACKLOG-465).
+ * Checks that strr-base-web still gets everything @daxiom/nuxt-core-layer-test gives it, resolved the same way,
+ * whether those files come from the layer package or are ever moved into strr-base-web.
  *
- * tests/layer-contract/fixture.json records what the layer provided before the move; collect.mjs asks Nuxt
- * what it resolves now. A failure here means the move dropped or changed something: fix the move, or, if the
- * change is intended, explain it in the PR and update the fixture entry by hand.
+ * tests/layer-contract/fixture.json records what the layer provides as a layer; collect.mjs asks Nuxt what it
+ * resolves now. A failure here means a change dropped or altered something the layer provides: fix the change,
+ * or, if it is intended, explain it in the PR and update the fixture entry by hand.
  */
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { beforeAll, describe, expect, it } from 'vitest'
 
@@ -47,12 +46,14 @@ function currentValuesOf (expected: Record<string, Json>, current: Json) {
 }
 
 function collect (...args: string[]) {
-  const dir = mkdtempSync(join(tmpdir(), 'layer-contract-test-'))
+  // scratch files go under node_modules/.cache (git-ignored and private to this checkout), as in collect.mjs
+  const cacheDir = resolve(__dirname, '../../node_modules/.cache/layer-contract')
+  mkdirSync(cacheDir, { recursive: true })
+  const dir = mkdtempSync(join(cacheDir, 'test-'))
   try {
     const out = join(dir, 'snapshot.json')
     execFileSync(process.execPath, [join(contractDir, 'collect.mjs'), ...args, `--out=${out}`], {
       cwd: resolve(__dirname, '../..'),
-      env: { ...process.env, TMPDIR: dir },
       stdio: 'pipe'
     })
     return JSON.parse(readFileSync(out, 'utf8'))
@@ -69,7 +70,7 @@ beforeAll(() => {
   runtimeDefaults = collect('--env=empty').runtimeConfigPublic
 }, 180_000)
 
-describe('what strr-base-web gets from the core layer (REGBACKLOG-465)', () => {
+describe('what strr-base-web gets from the core layer', () => {
   it('runs the local plugins in the same order', () => {
     const current = snapshot.plugins
       .filter((p: { local: boolean }) => p.local)
