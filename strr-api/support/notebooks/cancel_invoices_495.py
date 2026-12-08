@@ -195,10 +195,12 @@ except urllib.error.HTTPError as err:
 # %% 3. Load the list
 with open(INVOICES_CSV, newline="") as handle:
     ALL_ROWS = list(csv.DictReader(handle))
-missing_urgent = set(URGENT) - {row["invoice_id"] for row in ALL_ROWS}
+# The urgent invoices are Production's: in Test, every invoice is cancelled with the rest
+urgent = set(URGENT) if ENVIRONMENT == "prod" else set()
+missing_urgent = urgent - {row["invoice_id"] for row in ALL_ROWS}
 assert not missing_urgent, f"urgent invoices not in the list: {missing_urgent}"
-URGENT_ROWS = [row for row in ALL_ROWS if row["invoice_id"] in URGENT]
-REST_ROWS = [row for row in ALL_ROWS if row["invoice_id"] not in URGENT]
+URGENT_ROWS = [row for row in ALL_ROWS if row["invoice_id"] in urgent]
+REST_ROWS = [row for row in ALL_ROWS if row["invoice_id"] not in urgent]
 print(f"{len(ALL_ROWS)} invoices: {len(URGENT_ROWS)} urgent, {len(REST_ROWS)} others")
 
 
