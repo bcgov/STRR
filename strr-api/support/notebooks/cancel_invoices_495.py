@@ -34,6 +34,10 @@ DELAY = 0.3  # seconds between invoices
 
 # Addresses per environment, from strr-api's Cloud Run settings (2026-12-08); environment variables override them
 DEFAULTS = {
+    "dev": {
+        "PAY_API_URL": "https://pay-api-dev-142173140222.northamerica-northeast1.run.app",
+        "KEYCLOAK_AUTH_TOKEN_URL": "https://dev.loginproxy.gov.bc.ca/auth/realms/bcregistry/protocol/openid-connect/token",
+    },
     "test": {
         "PAY_API_URL": "https://pay-api-test-129641755850.northamerica-northeast1.run.app",
         "KEYCLOAK_AUTH_TOKEN_URL": "https://test.loginproxy.gov.bc.ca/auth/realms/bcregistry/protocol/openid-connect/token",
@@ -43,8 +47,8 @@ DEFAULTS = {
         "KEYCLOAK_AUTH_TOKEN_URL": "https://loginproxy.gov.bc.ca/auth/realms/bcregistry/protocol/openid-connect/token",
     },
 }
-ENVIRONMENT = (os.getenv("CANCEL_495_ENV") or input("Environment (test or prod): ")).strip().lower()
-assert ENVIRONMENT in DEFAULTS, f"environment must be test or prod, not {ENVIRONMENT!r}"
+ENVIRONMENT = (os.getenv("CANCEL_495_ENV") or input("Environment (dev, test or prod): ")).strip().lower()
+assert ENVIRONMENT in DEFAULTS, f"environment must be dev, test or prod, not {ENVIRONMENT!r}"
 
 # As in the STRR API: PAY_API_URL without the version, plus PAY_API_VERSION
 version = os.getenv("PAY_API_VERSION") or "/api/v1"
@@ -58,7 +62,8 @@ SECRET = os.getenv("STRR_SERVICE_ACCOUNT_SECRET") or getpass("STRR_SERVICE_ACCOU
 # Guard against mixing environments, e.g. Production addresses with CANCEL_495_ENV=test
 pay_host, token_host = urllib.parse.urlparse(PAY_API_URL).netloc, urllib.parse.urlparse(TOKEN_URL).netloc
 assert f"pay-api-{ENVIRONMENT}" in pay_host, f"pay-api host {pay_host} isn't {ENVIRONMENT}'s"
-assert token_host.startswith("test.") == (ENVIRONMENT == "test"), f"token host {token_host} isn't {ENVIRONMENT}'s"
+expected_token_host = urllib.parse.urlparse(DEFAULTS[ENVIRONMENT]["KEYCLOAK_AUTH_TOKEN_URL"]).netloc
+assert token_host == expected_token_host, f"token host {token_host} isn't {ENVIRONMENT}'s ({expected_token_host})"
 
 print("environment:", ENVIRONMENT.upper())
 print("data folder:", DATA_DIR)
@@ -195,7 +200,7 @@ except urllib.error.HTTPError as err:
 # %% 3. Load the list
 with open(INVOICES_CSV, newline="") as handle:
     ALL_ROWS = list(csv.DictReader(handle))
-# The urgent invoices are Production's: in Test, every invoice is cancelled with the rest
+# The urgent invoices are Production's: in Dev and Test, every invoice is cancelled with the rest
 urgent = set(URGENT) if ENVIRONMENT == "prod" else set()
 missing_urgent = urgent - {row["invoice_id"] for row in ALL_ROWS}
 assert not missing_urgent, f"urgent invoices not in the list: {missing_urgent}"
