@@ -182,7 +182,8 @@ const mapRegistrationsList = (registrations: RegistrationRecordWithTodos[]): Reg
       hasRenewalDraft: renewalDraftExists,
       renewalDraftApplicationNumber,
       canRenew: canRenewRegistration(registration, expiryState, renewalDraftExists, renewalPaymentPending),
-      registrationId: registration.id
+      registrationId: registration.id,
+      hasEmailDeliveryFailure: hasRecordEmailDeliveryFailure(registration)
     }
   })
 }
@@ -228,13 +229,17 @@ const fetchRegistrations = async () => {
   return { registrations: registrationsWithTodos, total }
 }
 
-const { data: registrationsResp, status: registrationsStatus } = await useAsyncData(
+const { data: registrationsResp, status: registrationsStatus, refresh: refreshRegistrations } = await useAsyncData(
   'host-registrations-list',
-  useDebounceFn(fetchRegistrations, 500),
-  {
-    watch: [() => accountStore.currentAccount.id, registrationsPage, searchText],
-    default: () => ({ registrations: [], total: 0 })
-  }
+  fetchRegistrations,
+  { default: () => ({ registrations: [], total: 0 }) }
+)
+
+// debounced so search typing doesn't refetch per keystroke; the initial fetch above runs immediately
+watchDebounced(
+  [() => accountStore.currentAccount.id, registrationsPage, searchText],
+  () => refreshRegistrations(),
+  { debounce: 500 }
 )
 
 const registrationsList = computed(() => mapRegistrationsList(registrationsResp.value?.registrations || []))
@@ -309,7 +314,7 @@ async function handleResumeRenewalDraft (row: RegistrationRow) {
           >
             {{ row.number }}
           </NuxtLink>
-          <div class="flex gap-1">
+          <div class="flex flex-wrap gap-1">
             <UBadge
               v-if="row.hasRenewalDraft"
               color="blue"
@@ -318,6 +323,16 @@ async function handleResumeRenewalDraft (row: RegistrationRow) {
               class="text-xs"
             >
               {{ $t('page.dashboardBadges.renewalInProgress') }}
+            </UBadge>
+            <UBadge
+              v-if="row.hasEmailDeliveryFailure"
+              color="yellow"
+              variant="subtle"
+              size="xs"
+              class="text-xs"
+              data-testid="host-email-failure-badge"
+            >
+              {{ $t('page.dashboardBadges.emailDeliveryFailure') }}
             </UBadge>
           </div>
         </div>

@@ -1,6 +1,7 @@
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import { describe, it, expect, vi, beforeAll } from 'vitest'
 import {
+  mockDocuments,
   mockHostRegistration,
   mockHostRegistrationNotRequired,
   mockPlatformRegistration,
@@ -22,12 +23,16 @@ import {
   RegistrationInfoHeader,
   SnapshotVersionsTable,
   SnapshotInfo,
-  StrataSubHeader
+  StrataSubHeader,
+  StrataSupportingInfo,
+  ExaminerNotes
 } from '#components'
 import ApprovalConditions from '~/components/ApprovalConditions.vue'
 
 const mockViewReceipt = vi.fn()
-let currentMockData = mockHostRegistration
+const mockOpenPrUpload = vi.fn()
+const isSnapshotRoute = ref(false)
+let currentMockData: any = mockHostRegistration
 const isAssignedToUser = ref(true)
 const isEditingRentalUnit = ref(false)
 const isEditingRegistrationEmail = ref(false)
@@ -40,7 +45,8 @@ vi.mock('@/composables/useExaminerRoute', () => ({
     getRouteConfig: () => ({
       rightButtons: mockRightButtons
     }),
-    updateRouteAndButtons: vi.fn()
+    updateRouteAndButtons: vi.fn(),
+    isSnapshotRoute
   })
 }))
 vi.mock('@/stores/examiner', () => ({
@@ -55,6 +61,9 @@ vi.mock('@/stores/examiner', () => ({
     isApplication: ref(false),
     isAssignedToUser,
     hasRegistrationNumber: ref(true),
+    isHostApplication: ref(true),
+    isStrataHotelApplication: ref(false),
+    isNotesSupported: ref(true),
     viewReceipt: mockViewReceipt,
     isFilingHistoryOpen: ref(false),
     isEditingRentalUnit,
@@ -75,20 +84,27 @@ vi.mock('@/stores/document', () => ({
     isPrUploadOpen: ref(false),
     isBlUploadOpen: ref(false),
     selectedDocType: ref(undefined),
-    openPrUpload: vi.fn(),
+    openPrUpload: mockOpenPrUpload,
     openBlUpload: vi.fn(),
     closeUpload: vi.fn(),
     addDocumentToRegistration: vi.fn().mockResolvedValue({})
   })
 }))
 
-const { mockGetExpiryCountdown } = vi.hoisted(() => {
+const { mockGetExpiryCountdown, mockOpenRentalUnits } = vi.hoisted(() => {
   const mockGetExpiryCountdown = vi.fn((endDate: string | undefined) =>
     endDate ? { label: '0 days left', value: 0 } : { label: '', value: Number.NaN }
   )
-  return { mockGetExpiryCountdown }
+  return { mockGetExpiryCountdown, mockOpenRentalUnits: vi.fn() }
 })
 mockNuxtImport('getExpiryCountdown', () => mockGetExpiryCountdown)
+
+mockNuxtImport('useStrataExpansion', () => () => ({
+  openBusiness: vi.fn(),
+  openIndividuals: vi.fn(),
+  openAllBuildings: vi.fn(),
+  openRentalUnits: mockOpenRentalUnits
+}))
 
 mockNuxtImport('useConnectLaunchdarklyStore', () => {
   return () => ({
@@ -110,6 +126,37 @@ describe('Examiner - Registration Details Page', () => {
     expect(wrapper.exists()).toBe(true)
     expect(wrapper.findComponent(RegistrationInfoHeader).exists()).toBe(true)
     expect(wrapper.findComponent(HostSubHeader).findTestId('edit-registration-email').exists()).toBe(true)
+  })
+
+  it('renders edit email buttons for secondary contact and property manager in HostSubHeader', async () => {
+    currentMockData = {
+      ...mockHostRegistration,
+      secondaryContact: {
+        ...mockHostRegistration.primaryContact,
+        firstName: 'Bob',
+        lastName: 'Cohost',
+        emailAddress: 'cohost@example.com'
+      },
+      propertyManager: {
+        propertyManagerType: OwnerType.INDIVIDUAL,
+        contact: {
+          firstName: 'Sam',
+          lastName: 'Manager',
+          emailAddress: 'pm@example.com',
+          phoneNumber: '6041234567',
+          mailingAddress: mockHostRegistration.primaryContact.mailingAddress
+        }
+      }
+    }
+
+    const subHeaderWrapper = await mountSuspended(HostSubHeader, {
+      global: { plugins: [enI18n] }
+    })
+
+    expect(subHeaderWrapper.findTestId('edit-registration-email').exists()).toBe(true)
+    expect(subHeaderWrapper.findTestId('edit-secondary-contact-email').exists()).toBe(true)
+    expect(subHeaderWrapper.findTestId('edit-property-manager-email').exists()).toBe(true)
+    currentMockData = mockHostRegistration
   })
 
   it('should show Required label in the PR section for registrations', () => {
@@ -226,14 +273,40 @@ describe('Examiner - Registration Details Page', () => {
     expect(nameElement.text()).toContain('Doe Enterprises')
   })
 
-  it('does not render HostSubHeader edit email affordance for STRATA registrations', async () => {
+  it('does not render HostSubHeader edit email affordance for STRATA and displays rental units', async () => {
     currentMockData = mockStrataHotelRegistration
 
     const componentWrapper = await mountSuspended(StrataSubHeader, {
       global: { plugins: [enI18n] }
     })
 
+    const expectedUnits = mockStrataHotelRegistration.strataHotelDetails.numberOfUnits.toString()
     expect(componentWrapper.findTestId('edit-registration-email').exists()).toBe(false)
+    expect(componentWrapper.findTestId('strata-number-of-rental-units').exists()).toBe(true)
+    expect(componentWrapper.findTestId('strata-number-of-rental-units').text()).toContain(expectedUnits)
+
+    const viewUnitsBtn = componentWrapper.findTestId('strata-view-rental-units')
+    expect(viewUnitsBtn.text()).toBe('View rental units')
+    await viewUnitsBtn.trigger('click')
+    expect(mockOpenRentalUnits).toHaveBeenCalledOnce()
+  })
+
+  it('hides the view rental units link when unitListings is empty', async () => {
+    currentMockData = {
+      ...mockStrataHotelRegistration,
+      strataHotelDetails: {
+        ...mockStrataHotelRegistration.strataHotelDetails,
+        unitListings: undefined
+      }
+    }
+
+    const componentWrapper = await mountSuspended(StrataSubHeader, {
+      global: { plugins: [enI18n] }
+    })
+
+    expect(componentWrapper.findTestId('strata-number-of-rental-units').exists()).toBe(true)
+    expect(componentWrapper.findTestId('strata-view-rental-units').exists()).toBe(false)
+    currentMockData = mockStrataHotelRegistration
   })
 
   it('displays website button for STRATA_HOTEL type', async () => {
@@ -443,5 +516,67 @@ describe('Examiner - Registration Details Page', () => {
     expect(wrapper.text()).toContain('Version:')
     expect(wrapper.text()).toContain('1')
     expect(wrapper.text()).toContain('Date:')
+  })
+
+  it('displays Add Document button in StrataSupportingInfo for ACTIVE Strata registration', async () => {
+    currentMockData = {
+      ...mockStrataHotelRegistration,
+      status: RegistrationStatus.ACTIVE,
+      documents: []
+    }
+    isSnapshotRoute.value = false
+
+    const componentWrapper = await mountSuspended(StrataSupportingInfo, {
+      global: { plugins: [enI18n] }
+    })
+
+    expect(componentWrapper.findTestId('supporting-info-section').exists()).toBe(true)
+    const addDocBtn = componentWrapper.findTestId('add-pr-doc-btn')
+    expect(addDocBtn.exists()).toBe(true)
+    expect(addDocBtn.text()).toContain('Add Document')
+
+    await addDocBtn.trigger('click')
+    expect(mockOpenPrUpload).toHaveBeenCalled()
+  })
+
+  it('displays documents vertically in StrataSupportingInfo for Strata Hotel registration with documents', async () => {
+    currentMockData = {
+      ...mockStrataHotelRegistration,
+      status: RegistrationStatus.SUSPENDED,
+      documents: [...mockDocuments]
+    }
+    isSnapshotRoute.value = false
+
+    const componentWrapper = await mountSuspended(StrataSupportingInfo, {
+      global: { plugins: [enI18n] }
+    })
+
+    expect(componentWrapper.findTestId('supporting-info-documents').exists()).toBe(true)
+    const initialDocs = componentWrapper.findTestId('initial-app-documents')
+    expect(initialDocs.exists()).toBe(true)
+    expect(initialDocs.classes()).toContain('flex-col')
+    expect(initialDocs.classes()).toContain('gap-y-2')
+    expect(componentWrapper.findTestId('add-pr-doc-btn').exists()).toBe(true)
+  })
+
+  it('hides Add Document button in StrataSupportingInfo on snapshot route', async () => {
+    currentMockData = {
+      ...mockStrataHotelRegistration,
+      status: RegistrationStatus.ACTIVE,
+      documents: [...mockDocuments]
+    }
+    isSnapshotRoute.value = true
+
+    const componentWrapper = await mountSuspended(StrataSupportingInfo, {
+      global: { plugins: [enI18n] }
+    })
+
+    expect(componentWrapper.findTestId('supporting-info-section').exists()).toBe(true)
+    expect(componentWrapper.findTestId('add-pr-doc-btn').exists()).toBe(false)
+    isSnapshotRoute.value = false
+  })
+
+  it('displays ExaminerNotes on registration details page', () => {
+    expect(wrapper.findComponent(ExaminerNotes).exists()).toBe(true)
   })
 })

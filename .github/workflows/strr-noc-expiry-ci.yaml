@@ -1,0 +1,31 @@
+name: STRR NOC EXPIRY JOB CI
+
+on:
+  pull_request:
+    paths:
+      - "strr-api/src/strr_api/common/cloud_sql.py"
+      - "strr-api/pyproject.toml"
+      - "strr-api/poetry.lock"
+      - ".github/workflows/strr-noc-expiry-ci.yaml"
+      - "jobs/noc_expiry/**"
+      - "tests/python-test-utils/**"
+      - "src/strr_api/models/**"
+      - "src/strr_api/services/**"
+      - "src/strr_api/enums/**"
+      - "src/strr_api/exceptions/**"
+      - "src/strr_api/utils/**"
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+    working-directory: ./jobs/noc_expiry
+
+jobs:
+  strr-noc-expiry-ci:
+    uses: bcgov/bcregistry-sre/.github/workflows/backend-ci.yaml@e174092b408449f6bcb8a4d756c295cd72786faf # main
+    with:
+      app_name: "strr-noc-expiry"
+      working_directory: "./jobs/noc_expiry"
+      codecov_flag: "nocjob"
+      coverage_threshold: "80"

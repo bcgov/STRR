@@ -32,6 +32,7 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 """Service to interact with the applications model."""
+
 import copy
 from datetime import datetime, time, timedelta, timezone
 from typing import Optional
@@ -298,7 +299,7 @@ class ApplicationService:
             and conditions_of_approval is not None
             and registration
         ):
-            RegistrationService._update_conditions_of_registration(
+            RegistrationService.update_conditions_of_registration(
                 registration,
                 {"conditionsOfApproval": conditions_of_approval} if conditions_of_approval else {},
                 reviewer.id,

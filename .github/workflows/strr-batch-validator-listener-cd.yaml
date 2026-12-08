@@ -1,4 +1,5 @@
 name: BATCH PERMIT LISTENER CD
+run-name: ${{ github.workflow }} -> [${{ inputs.target || 'dev' }}] by @${{ github.actor }}
 
 on:
   push:
@@ -31,7 +32,7 @@ on:
 
 jobs:
   terraform:
-    # Enable each target after its Terraform bootstrap and verification.
+    # UAT can deploy the listener, but its batch resources are not configured.
     if: >-
       github.ref_protected &&
       github.ref == 'refs/heads/main' &&
@@ -52,7 +53,10 @@ jobs:
     if: >-
       !cancelled() &&
       (needs.terraform.result == 'success' || needs.terraform.result == 'skipped')
-    uses: bcgov/bcregistry-sre/.github/workflows/backend-cd.yaml@main
+    permissions:
+      contents: write
+      id-token: write
+    uses: bcgov/bcregistry-sre/.github/workflows/backend-cd.yaml@e174092b408449f6bcb8a4d756c295cd72786faf # main
     with:
       target: ${{ inputs.target }}
       app_name: "batch-permit-listener"

@@ -1,12 +1,15 @@
 <script setup lang="ts">
 const props = defineProps<{
-  display: 'primaryContact' | 'secondaryContact' | 'propertyManager'
+  display: HostContactType
 }>()
 defineEmits<{
   close: [void]
 }>()
 const exStore = useExaminerStore()
-const { activeReg, isApplication } = storeToRefs(exStore)
+const {
+  activeReg,
+  isApplication
+} = storeToRefs(exStore)
 
 const { t } = useNuxtApp().$i18n
 
@@ -32,16 +35,6 @@ const getNameIcon = (owner: HostOwner) => {
 
 const getFullName = (owner: HostOwner) => {
   return `${owner.firstName || ''} ${owner.middleName || ''} ${owner.lastName || ''}`.replaceAll('  ', ' ').trim()
-}
-
-// TODO: move to common fn for strr-base-web
-const getPhoneNumber = (phone: ConnectPhone) => {
-  const code = phone.countryCode ? `+${phone.countryCode}` : ''
-  const number = phone.countryCode === '1'
-    ? phone.number.replace(/(\d{3})(\d{3})(\d{4})/, '($1) $2-$3')
-    : phone.number
-  const extension = phone.extension ? `Ext. ${phone.extension}` : ''
-  return `${code} ${number} ${extension}`.replaceAll('  ', ' ').trim()
 }
 
 const hostOwners = computed<HostOwner[]>(() => {
@@ -119,15 +112,12 @@ const hostOwners = computed<HostOwner[]>(() => {
       >
         <ConnectFormAddressDisplay v-if="row.mailingAddress?.country" :address="row.mailingAddress" />
       </ConnectInfoWithIcon>
-      <div v-if="row.ownerType === OwnerType.INDIVIDUAL" class="mt-3 space-y-3">
-        <ConnectInfoWithIcon
-          v-if="getPhoneNumber(row.phone)"
-          icon="i-mdi-phone"
-          :content="getPhoneNumber(row.phone)"
-        />
-        <ConnectInfoWithIcon v-if="row.faxNumber" icon="i-mdi-fax" :content="row.faxNumber" />
-        <ConnectInfoWithIcon v-if="row.emailAddress" icon="i-mdi-at" :content="row.emailAddress" />
-      </div>
+      <HostExpansionOwnerContactInfo
+        v-if="row.ownerType === OwnerType.INDIVIDUAL"
+        class="mt-3"
+        :owner="row"
+        :display="props.display"
+      />
     </template>
     <template #additionalInfo-data="{ row }: { row: HostOwner }">
       <div class="*:space-y-3">
@@ -154,16 +144,10 @@ const hostOwners = computed<HostOwner[]>(() => {
             :title="$t('label.preferredName')"
             :content="row.preferredName"
           />
-          <!-- <div class="-ml-8 space-y-3"> -->
-          <div class="space-y-3">
-            <ConnectInfoWithIcon
-              v-if="getPhoneNumber(row.phone)"
-              icon="i-mdi-phone"
-              :content="getPhoneNumber(row.phone)"
-            />
-            <ConnectInfoWithIcon v-if="row.faxNumber" icon="i-mdi-fax" :content="row.faxNumber" />
-            <ConnectInfoWithIcon v-if="row.emailAddress" icon="i-mdi-at" :content="row.emailAddress" />
-          </div>
+          <HostExpansionOwnerContactInfo
+            :owner="row"
+            :display="props.display"
+          />
         </div>
       </div>
     </template>

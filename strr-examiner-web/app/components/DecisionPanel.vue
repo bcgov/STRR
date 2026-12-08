@@ -2,7 +2,13 @@
 import { onMounted } from 'vue'
 
 const { t } = useNuxtApp().$i18n
-const { showDecisionPanel, decisionIntent, preDefinedConditions, resetDecision } = useExaminerDecision()
+const {
+  showDecisionPanel,
+  decisionIntent,
+  preDefinedConditions,
+  resetDecision,
+  selectDecisionIntent
+} = useExaminerDecision()
 const {
   isApplication,
   isAssignedToUser,
@@ -17,16 +23,10 @@ const {
 } = storeToRefs(useExaminerStore())
 
 const setDecisionIntent = (action: ApplicationActionsE | RegistrationActionsE) => {
-  // do not reset anything for same actions
   if (decisionIntent.value === action) { return }
-  decisionIntent.value = action
-  // reset
+  selectDecisionIntent(action)
   localConditions.value = []
-  conditions.value = []
-  customConditions.value = null
-  minBookingDays.value = null
-  decisionEmailFormRef?.value?.clear?.()
-  decisionEmailContent.value.content = ''
+  customCondition.value = ''
   if (action === ApplicationActionsE.APPROVE) {
     loadExistingConditions()
   }
@@ -289,21 +289,17 @@ onMounted(() => {
                 error: 'text-xs/5 mt-1 absolute'
               }"
             >
-              <UTextarea
+              <ConnectFormExpandableTextarea
                 v-model="decisionEmailContent.content"
                 :placeholder="decisionEmailPlaceholder"
                 :aria-label="decisionEmailPlaceholder"
+                :dialog-title="t('decision.emailTitle')"
                 data-testid="decision-email"
-                color="gray"
-                auto-resize
+                toggle-testid="toggle-expand-decision-email"
                 :disabled="isDecisionEmailDisabled"
-                :ui="{
-                  base: 'h-[290px] !bg-str-bgGray focus:ring-0',
-                  padding: {
-                    sm: 'p-4'
-                  }
-                }"
-                @update:model-value="decisionEmailFormRef?.clear?.()"
+                :initial-height="290"
+                :expanded-min-height="560"
+                @change="decisionEmailFormRef?.clear?.()"
               />
             </UFormGroup>
           </UForm>

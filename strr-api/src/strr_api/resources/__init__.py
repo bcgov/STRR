@@ -36,6 +36,7 @@ This module is responsible for registering the endpoints.
 
 The register_endpoints function registers the provided blueprints and URL prefixes to the Flask application.
 """
+
 from flasgger import Swagger
 from flask import Flask
 
@@ -46,6 +47,7 @@ from .documents import bp as documents_endpoint
 from .meta import bp as meta_endpoint
 from .ops import bp as ops_endpoint
 from .registrations import bp as registrations_endpoint
+from .registrations import query_registrations
 from .str_address_requirements import bp as str_address_requirements
 from .str_address_requirements import bp_with_version as str_address_requirements_with_version
 from .users import bp as users_endpoint
@@ -119,6 +121,25 @@ def register_endpoints(app: Flask):
         url_prefix="/permits",
         blueprint=validation_endpoint,
     )
+
+    app.add_url_rule(
+        "/registrations:query",
+        endpoint="registrations_query_no_slash",
+        view_func=query_registrations,
+        methods=("POST", "QUERY"),
+    )
+
+    for rule, endpoint in (
+        ("/v1/registrations:query", "v1_registrations_query_no_slash"),
+        ("/v1/registrations/:query", "v1_registrations_query_colon"),
+        ("/v1/registrations/query", "v1_registrations_query"),
+    ):
+        app.add_url_rule(
+            rule,
+            endpoint=endpoint,
+            view_func=query_registrations,
+            methods=("POST", "QUERY"),
+        )
 
     app.register_blueprint(meta_endpoint)
 

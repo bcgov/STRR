@@ -12,14 +12,16 @@ come from the [environment configuration](https://github.com/bcgov/STRR/tree/Jac
 | Sandbox | `bcrbk9-tools` | `sandbox` | validation |
 | PROD | `bcrbk9-prod` | `prod` | api, email, validation |
 
+The roots stay together under `terraform/` because the batch job and listener share resources.
+An infrastructure-only change can run Terraform without rebuilding the applications.
+
 State stays in `strr-tools-terraform-state`, under `strr/<owner>/<root>`.
 Existing DEV prefixes are unchanged. UAT uses TEST's document bucket and email
 topic, so both targets use the same state and concurrency lock. They continue
 routing email to the TEST service. UAT's unconfigured batch resources and
 sandbox's unconfigured document/email resources are not provisioned here.
 
-Both batch-validator deployments share the validation root. Optional resources
-preserve existing differences: only DEV has an email DLQ receiver; TEST and
+Optional resources preserve existing differences: only DEV has an email DLQ receiver; TEST and
 sandbox have no response callback subscription configured here. TEST Eventarc is
 not configured. Sandbox/PROD trigger names are identified from their existing
 Eventarc transport topics; confirm their full trigger settings in a live plan
@@ -37,7 +39,8 @@ requires a no-change plan. Plans and state are not uploaded as artifacts.
 
 PR approval and merge authorize automatic DEV apply without another live-plan
 approval. Infrastructure-only pushes run the three DEV roots. Application CD
-runs Terraform first for enabled targets on protected `main`; a Terraform failure
+uses DEV for pushes because only manual runs supply a target. It runs Terraform first
+for enabled targets on protected `main`; a Terraform failure
 blocks that deployment. Feature/hotfix/release deployment behavior is unchanged.
 
 Validate DEV first. After each target's access, bootstrap and runtime checks pass,
@@ -48,6 +51,7 @@ root/target combinations are skipped by application CD and rejected by manual
 Terraform runs. This setting enables routing; it does not grant cloud access.
 
 The workflow identity is `sa-strr-infra@bcrbk9-tools.iam.gserviceaccount.com`.
+GitHub supplies a short-lived identity token, so the Terraform job needs no application deployment secrets.
 Its current WIF trust is DEV-only. Before adopting another target, SRE must
 configure trust for that GitHub environment and resource/state access through the
 existing IAM process. Do not use the DEV environment to bypass PROD approval.
@@ -89,6 +93,6 @@ done
 python3 -m unittest discover -s tests/workflows -v
 ```
 
-PR checks use mocked providers without cloud credentials. They cover environment
-names/routing, shared state, deployment gates and import/apply safety. Actual
-workflow access and runtime behavior require verification in each target.
+PR checks use mocked providers without cloud credentials. They check shared state, which
+environments each root supports, and what Terraform can import or change. Verify
+workflow access and application behavior in each target.

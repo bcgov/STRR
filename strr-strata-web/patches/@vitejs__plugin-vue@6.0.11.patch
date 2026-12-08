@@ -1,0 +1,14 @@
+diff --git a/dist/index.mjs b/dist/index.mjs
+index 7e1622034afadc3c2b3d3c9635b64ee29c9e07f4..abd3c7443e57357c3cf62cf037de9d49642bbb1a 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -1431,7 +1431,8 @@ async function transformMain(code, filename, options, pluginContext, ssr, custom
+ 			const { code, map } = await transformWithOxc(resolvedCode, filename, {
+ 				...options.devServer?.config.oxc,
+ 				lang: "ts",
+-				sourcemap: options.sourceMap
++				sourcemap: options.sourceMap,
++				tsconfig: false
+ 			}, resolvedMap);
+ 			resolvedCode = code;
+ 			resolvedMap = resolvedMap ? map : resolvedMap;

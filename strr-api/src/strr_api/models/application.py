@@ -36,25 +36,31 @@
 # pylint: disable=R0915
 
 """Registration Application Model."""
+
 from __future__ import annotations
 
 import copy
+import logging
+import time
 from typing import List, Optional
 
 from nanoid import generate
 from sqlalchemy import Boolean, func
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Query, backref
+from sqlalchemy.orm import Query, backref, joinedload
 from sqlalchemy_utils.types.ts_vector import TSVectorType
 
 from strr_api.common.enum import BaseEnum, auto
 from strr_api.enums.enum import ApplicationType, StrrRequirement
 from strr_api.models.base_model import BaseModel
 from strr_api.models.dataclass import ApplicationSearch
-from strr_api.models.rental import Registration
+from strr_api.models.interactions import CustomerInteraction
+from strr_api.models.rental import Registration, RentalProperty
 from strr_api.models.user import User
 
 from .db import db
+
+logger = logging.getLogger("api")
 
 
 def _generate_application_number() -> str:
@@ -136,6 +142,22 @@ class Application(BaseModel):
             "registration_id",
             application_date.desc(),
         ),
+        db.Index(
+            "ix_application_registration_id_type",
+            "registration_id",
+            "type",
+            postgresql_where=db.text("registration_id IS NOT NULL"),
+        ),
+        db.Index(
+            "ix_application_payment_account",
+            "payment_account",
+            postgresql_where=db.text("payment_account IS NOT NULL"),
+        ),
+        db.Index(
+            "ix_application_reviewer_id",
+            "reviewer_id",
+            postgresql_where=db.text("reviewer_id IS NOT NULL"),
+        ),
     )
 
     submitter = db.relationship(
@@ -161,6 +183,17 @@ class Application(BaseModel):
     )
 
     noc = db.relationship("NoticeOfConsideration", back_populates="application", uselist=False)
+
+    @property
+    def has_email_delivery_failure(self) -> bool:
+        """Return whether this application has any failed email delivery recipient."""
+        cached = getattr(self, "_has_email_delivery_failure", None)
+        if cached is not None:
+            return bool(cached)
+        try:
+            return CustomerInteraction.has_application_email_delivery_failure(self.id)
+        except Exception:  # pylint: disable=broad-exception-caught
+            return False
 
     @classmethod
     def find_by_id(cls, application_id: int) -> Application | None:
@@ -193,32 +226,81 @@ class Application(BaseModel):
         return cls.query.filter_by(id=application_id, payment_account=account_id).one_or_none()
 
     @classmethod
-    def find_by_account(
-        cls, account_id: int, filter_criteria: ApplicationSearch, is_examiner: bool
-    ) -> Application | None:
-        """Return the application by account, filter criteria."""
-        query = cls.query
-        if not is_examiner:
-            query = query.filter_by(payment_account=account_id)
+    def apply_serialization_eager_loading(cls, query: Query) -> Query:
+        """Attach joinedload/selectinload options for ApplicationSerializer.to_dict to avoid N+1 queries."""
+        return query.options(
+            joinedload(cls.submitter),
+            joinedload(cls.reviewer),
+            joinedload(cls.decider),
+            joinedload(cls.noc),
+            joinedload(cls.registration).joinedload(Registration.rental_property).joinedload(RentalProperty.address),
+            joinedload(cls.registration).selectinload(Registration.certificates),
+            joinedload(cls.registration).selectinload(Registration.documents),
+        )
+
+    @classmethod
+    def _apply_common_search_filters(cls, query: Query, filter_criteria: ApplicationSearch) -> Query:
+        """Apply shared filter criteria for both list and search application queries."""
         if filter_criteria.registration_types:
             query = cls._filter_by_registration_types(filter_criteria.registration_types, query)
-        if filter_criteria.record_number:
+        if filter_criteria.record_number and filter_criteria.record_number.strip():
             query = cls._filter_by_application_registration_number(filter_criteria.record_number, query)
         if filter_criteria.statuses or filter_criteria.registration_statuses:
             query = cls._filter_by_application_or_registration_status(
                 filter_criteria.statuses, filter_criteria.registration_statuses, query
             )
-        if filter_criteria.assignee:
+        if filter_criteria.assignee and filter_criteria.assignee.strip():
             query = cls._filter_by_assignee(filter_criteria.assignee, query)
         if filter_criteria.requirements:
             query = cls._filter_by_application_requirement(filter_criteria.requirements, query)
-        if filter_criteria.local_gov:
+        local_gov = filter_criteria.local_gov.strip() if filter_criteria.local_gov else None
+        if local_gov:
             query = query.filter(
                 Application.registration_type == Registration.RegistrationType.HOST,
                 Application.application_json["registration"]["strRequirements"]["organizationNm"].astext.ilike(
-                    f"%{filter_criteria.local_gov}%"
+                    f"%{local_gov}%"
                 ),
             )
+        return cls._apply_email_failure_filter(query, filter_criteria.has_email_failure)
+
+    @classmethod
+    def _apply_sort_and_paginate(cls, query: Query, filter_criteria: ApplicationSearch):
+        """Apply eager loading, sorting, pagination, and batch email-failure flag hydration."""
+        query = cls.apply_serialization_eager_loading(query)
+        sort_column = getattr(Application, filter_criteria.sort_by, Application.id)
+        if filter_criteria.sort_order and filter_criteria.sort_order.lower() == "asc":
+            query = query.order_by(sort_column.asc())
+        else:
+            query = query.order_by(sort_column.desc())
+        paginated_result = query.paginate(per_page=filter_criteria.limit, page=filter_criteria.page)
+        CustomerInteraction.populate_application_email_failure_flags(
+            paginated_result.items, known_filter=filter_criteria.has_email_failure
+        )
+        return paginated_result
+
+    @classmethod
+    def find_by_account(
+        cls, account_id: int, filter_criteria: ApplicationSearch, is_examiner: bool
+    ) -> Application | None:
+        """Return the application by account, filter criteria."""
+        start_time = time.perf_counter()
+        query = cls.query
+        if not is_examiner:
+            query = query.filter_by(payment_account=account_id)
+        query = cls._apply_common_search_filters(query, filter_criteria)
+        query = cls._apply_draft_and_scope_filters(query, filter_criteria)
+        paginated_result = cls._apply_sort_and_paginate(query, filter_criteria)
+        logger.info(
+            "Application.find_by_account sql_query=%.2fms count=%d total=%d",
+            (time.perf_counter() - start_time) * 1000,
+            len(paginated_result.items),
+            paginated_result.total,
+        )
+        return paginated_result
+
+    @classmethod
+    def _apply_draft_and_scope_filters(cls, query, filter_criteria: ApplicationSearch):
+        """Apply draft exclusion and applications-only scope filters."""
         if not filter_criteria.include_draft_registration:
             query = query.filter(
                 ~db.and_(
@@ -234,22 +316,22 @@ class Application(BaseModel):
                 )
             )
         if filter_criteria.applications_only:
-            # Exclude all applications that have an associated registration.
             query = query.filter(Application.registration_id.is_(None))
-            # Also exclude when application_json has a registrationId in header (any non-null, non-empty value)
             no_reg_in_json = db.or_(
                 Application.application_json["header"]["registrationId"].astext.is_(None),
                 Application.application_json["header"]["registrationId"].astext == "",
             )
             query = query.filter(no_reg_in_json)
-        sort_column = getattr(Application, filter_criteria.sort_by, Application.id)
-        if filter_criteria.sort_order and filter_criteria.sort_order.lower() == "asc":
-            query = query.order_by(sort_column.asc())
-        else:
-            query = query.order_by(sort_column.desc())
+        return query
 
-        paginated_result = query.paginate(per_page=filter_criteria.limit, page=filter_criteria.page)
-        return paginated_result
+    @classmethod
+    def _apply_email_failure_filter(cls, query, has_email_failure: bool | None):
+        """Apply email delivery failure filter expression."""
+        if has_email_failure is True:
+            return query.filter(CustomerInteraction.application_email_failure_exists_expr(Application.id))
+        if has_email_failure is False:
+            return query.filter(~CustomerInteraction.application_email_failure_exists_expr(Application.id))
+        return query
 
     @classmethod
     def get_by_registration_id(cls, registration_id: int) -> Application | None:
@@ -474,43 +556,28 @@ class Application(BaseModel):
     @classmethod
     def search_applications(cls, filter_criteria: ApplicationSearch):
         """Returns the applications matching the search criteria."""
+        start_time = time.perf_counter()
         query = cls.query
         if filter_criteria.account_id:
             query = query.filter(Application.payment_account == str(filter_criteria.account_id))
-        if filter_criteria.search_text:
+        search_text = filter_criteria.search_text.strip() if filter_criteria.search_text else None
+        if search_text:
             query = query.filter(
                 db.or_(
-                    Application.application_tsv.match(filter_criteria.search_text),
-                    Application.application_number.ilike(f"%{filter_criteria.search_text}%"),
+                    Application.application_tsv.match(search_text),
+                    Application.application_number.ilike(f"%{search_text}%"),
                 )
             )
-        if filter_criteria.statuses or filter_criteria.registration_statuses:
-            query = cls._filter_by_application_or_registration_status(
-                filter_criteria.statuses, filter_criteria.registration_statuses, query
-            )
-        if filter_criteria.registration_types:
-            query = cls._filter_by_registration_types(filter_criteria.registration_types, query)
-        if filter_criteria.record_number:
-            query = cls._filter_by_application_registration_number(filter_criteria.record_number, query)
-        if filter_criteria.assignee:
-            query = cls._filter_by_assignee(filter_criteria.assignee, query)
-        if filter_criteria.requirements:
-            query = cls._filter_by_application_requirement(filter_criteria.requirements, query)
-        if filter_criteria.local_gov:
-            query = query.filter(
-                Application.registration_type == Registration.RegistrationType.HOST,
-                Application.application_json["registration"]["strRequirements"]["organizationNm"].astext.ilike(
-                    f"%{filter_criteria.local_gov}%"
-                ),
-            )
+        query = cls._apply_common_search_filters(query, filter_criteria)
         if not filter_criteria.account_id:
             query = query.filter(Application.status != Application.Status.DRAFT)
-        sort_column = getattr(Application, filter_criteria.sort_by, Application.id)
-        if filter_criteria.sort_order and filter_criteria.sort_order.lower() == "asc":
-            query = query.order_by(sort_column.asc())
-        else:
-            query = query.order_by(sort_column.desc())
-        paginated_result = query.paginate(per_page=filter_criteria.limit, page=filter_criteria.page)
+        paginated_result = cls._apply_sort_and_paginate(query, filter_criteria)
+        logger.info(
+            "Application.search_applications sql_query=%.2fms count=%d total=%d",
+            (time.perf_counter() - start_time) * 1000,
+            len(paginated_result.items),
+            paginated_result.total,
+        )
         return paginated_result
 
 
@@ -583,6 +650,11 @@ class ApplicationSerializer:
         application_dict["header"]["paymentAccount"] = application.payment_account
         application_dict["header"]["status"] = application.status
         application_dict["header"]["isSetAside"] = application.is_set_aside
+        has_failure = bool(getattr(application, "has_email_delivery_failure", False))
+        application_dict["header"]["hasEmailDeliveryFailure"] = has_failure
+        application_dict["header"]["has_email_delivery_failure"] = has_failure
+        application_dict["hasEmailDeliveryFailure"] = has_failure
+        application_dict["has_email_delivery_failure"] = has_failure
         application_dict["header"]["hostStatus"] = (
             "Pending Review"
             if application.is_set_aside

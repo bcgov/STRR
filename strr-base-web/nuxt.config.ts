@@ -1,5 +1,6 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
 import { fileURLToPath } from 'url'
+import { defineNuxtConfig } from 'nuxt/config'
 // import { dirname, join } from 'path'
 
 // const currentDir = dirname(fileURLToPath(import.meta.url))
@@ -10,11 +11,18 @@ const isGtmIdEmpty = !(process.env.NUXT_GTM_ID?.trim() || '')
 const isGtmEnabled = !(isTestOrDev || isGtmIdEmpty)
 
 export default defineNuxtConfig({
+  compatibilityDate: '2026-10-15',
   devtools: { enabled: false },
   ssr: false,
 
   future: {
     compatibilityVersion: 4
+  },
+
+  vite: {
+    resolve: {
+      dedupe: ['pinia'] // to resolve nuxt-core-connect-account-store
+    }
   },
 
   nitro: {
@@ -28,11 +36,14 @@ export default defineNuxtConfig({
   },
 
   modules: [
-    '@nuxtjs/eslint-module',
-    '@nuxt/test-utils/module',
     '@nuxt/image',
     'nuxt-gtag'
   ],
+
+  tailwindcss: {
+    viewer: false,
+    exposeConfig: false
+  },
 
   extends: ['@daxiom/nuxt-core-layer-test'],
 
@@ -121,12 +132,6 @@ export default defineNuxtConfig({
       // registryHomeURL - NUXT_REGISTRY_HOME_URL
       // ldClientId - NUXT_LD_CLIENT_ID
       // appName - npm_package_name
-    }
-  },
-
-  vite: {
-    optimizeDeps: { // optimize immediately instead of after visiting page, prevents page reload in dev when initially visiting a page with these deps
-      include: ['zod', 'uuid', 'vitest', 'luxon', 'country-codes-list']
     }
   }
 })

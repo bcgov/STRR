@@ -12,8 +12,11 @@ defaults:
     working-directory: ./strr-host-pm-web
 
 jobs:
-  strr-host-pm-ui-cd:
-    uses: bcgov/bcregistry-sre/.github/workflows/frontend-ci.yaml@main
+  host-pm-ui-ci:
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: bcgov/bcregistry-sre/.github/workflows/frontend-ci.yaml@e174092b408449f6bcb8a4d756c295cd72786faf # main
     with:
       app_name: "strr-hosts"
       working_directory: "./strr-host-pm-web"

@@ -150,6 +150,10 @@ export default {
       host: 'Host',
       editHostEmail: 'Edit Host Email',
       editHostEmailDescription: 'Update the host primary contact email for this registration.',
+      editSecondaryContactEmail: 'Edit Co-host Email',
+      editSecondaryContactEmailDescription: 'Update the co-host contact email for this registration.',
+      editPropertyManagerEmail: 'Edit Property Manager Email',
+      editPropertyManagerEmailDescription: 'Update the property manager contact email for this registration.',
       strataHotel: 'Strata Hotel',
       platform: 'Platform',
       townHome: 'Town Home',
@@ -202,6 +206,11 @@ export default {
       additionalInformation: 'Additional Information',
       strataCategory: 'Category:',
       numberOfRentalUnits: 'Number of Rental Units:',
+      rentalUnits: 'Rental Units',
+      unitCount: '{count} unit | {count} units',
+      searchUnits: 'Search units',
+      noMatchingUnits: 'No units match your search',
+      viewRentalUnits: 'View rental units',
       cpbcLicenseNum: 'CPBC Licence #',
       listingSize: {
         THOUSAND_AND_ABOVE: '1,000 or more',
@@ -279,6 +288,9 @@ export default {
     viewSnapshot: 'View Snapshot',
     edit: 'Edit',
     done: 'Done',
+    expand: 'Expand',
+    collapse: 'Collapse',
+    openInDialog: 'Full View',
     showDetails: 'Show Details',
     hideDetails: 'Hide Details',
     decline: 'Refuse',
@@ -329,6 +341,10 @@ export default {
     },
     downloadReceipt: {
       description: 'We could not download the receipt at this time. If error persists, please contact us.'
+    },
+    openDocument: {
+      title: 'Error Opening Document',
+      description: 'We could not open the document at this time. If the error persists, please contact us.'
     },
     fetchInvoiceInfo: 'An error occurred while fetching invoice information.',
     checkAssignee: {
@@ -427,6 +443,12 @@ export default {
     renewal: 'Renewal',
     recentDocumentBadge: 'New document',
     recentDocumentUploadHint: 'New documents were submitted in response to a Notice of Consideration.',
+    emailFailureBadge: 'Delivery Failed',
+    emailFailureHint: 'An outbound email notification to a recipient on this record failed to deliver.',
+    filterAlertsPlaceholder: 'Alerts',
+    filterAlertsHeader: 'Alerts & Flags',
+    filterEmailFailures: 'Delivery Failures',
+    filterEmailFailuresHint: 'Show only records with outbound email delivery failures',
     examinerNotes: 'Notes',
     examinerNotePlaceholder: 'Type new note here',
     noNotesAvailable: 'No notes available.'
@@ -547,7 +569,9 @@ export default {
     emailTitle: 'Email to Completing party',
     emailBodyPlaceholder: 'Enter text here...',
     emailBodyIntro: 'Approval Conditions',
-    noConditionsPlaceholder: 'No conditions added'
+    noConditionsPlaceholder: 'No conditions added',
+    expandEmail: 'Expand email field',
+    collapseEmail: 'Collapse email field'
   },
   validation: {
     accountName: {
@@ -690,7 +714,9 @@ export default {
     STRATA_HOTEL: 'Strata Hotel'
   },
   filingHistoryFields: {
-    primaryContactEmail: 'Primary Contact Email'
+    primaryContactEmail: 'Primary Contact Email',
+    secondaryContactEmail: 'Secondary Contact Email',
+    propertyManagerEmail: 'Property Manager Email'
   },
   filingHistoryChangeLog: {
     template: 'Changed {field} from "{old}" to "{new}"',
@@ -765,9 +791,15 @@ export default {
     CREATED: 'Created',
     IN_TRANSIT: 'In transit',
     PENDING: 'Pending',
+    QUEUED: 'Queued',
+    SENDING: 'Sending',
     SENT: 'Sent',
     DELIVERED: 'Delivered',
     FAILED: 'Failed',
+    PERMANENT_FAILURE: 'Permanent failure',
+    TEMPORARY_FAILURE: 'Temporary failure',
+    TECHNICAL_FAILURE: 'Technical failure',
+    BLOCKED: 'Blocked',
     UNKNOWN: 'Unknown'
   },
   approvalConditions: {

@@ -12,17 +12,28 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """Backfiller job."""
+
 import logging
 import os
+import time
+from copy import deepcopy
 
 from flask import Flask
 from sentry_sdk.integrations.logging import LoggingIntegration
+from sqlalchemy import case, extract, func, or_
 from strr_api.enums.enum import StrataHotelCategory
 from strr_api.models import db
 from strr_api.models.application import Application
-from strr_api.models.rental import Registration, RentalProperty
+from strr_api.models.rental import (
+    Document,
+    PropertyManager,
+    Registration,
+    RentalProperty,
+)
 from strr_api.models.strata_hotels import StrataHotel
+from strr_api.responses.RegistrationSerializer import RegistrationSerializer
 from strr_api.services import ApprovalService, RegistrationService
+from strr_api.services.gcp_storage_service import GCPStorageService
 
 from backfiller.config import CONFIGURATION
 from backfiller.utils.logging import setup_logging
@@ -204,23 +215,91 @@ def _get_json_from_application(registration, app):
     return original_json
 
 
+def _sync_address_and_jurisdiction(synced: dict, rental: RentalProperty) -> None:
+    """Sync unitAddress and jurisdiction from RentalProperty into registration_json."""
+    if rental.address:
+        unit_addr = RegistrationSerializer._serialize_unit_address(  # pylint: disable=protected-access
+            rental
+        )
+        existing_addr = (
+            synced.get("unitAddress")
+            if isinstance(synced.get("unitAddress"), dict)
+            else {}
+        )
+        synced["unitAddress"] = {**existing_addr, **unit_addr}
+
+    if rental.jurisdiction:
+        synced["jurisdiction"] = rental.jurisdiction
+        if isinstance(synced.get("unitDetails"), dict):
+            synced["unitDetails"]["jurisdiction"] = rental.jurisdiction
+
+
+def _sync_contact_emails(synced: dict, rental: RentalProperty) -> None:
+    """Sync primary and secondary host contact emails into registration_json."""
+    for prop_contact in rental.contacts or []:
+        if not (prop_contact.contact and prop_contact.contact.email):
+            continue
+        section = "primaryContact" if prop_contact.is_primary else "secondaryContact"
+        if not isinstance(synced.get(section), dict):
+            synced[section] = {}
+        synced[section]["emailAddress"] = prop_contact.contact.email
+
+
+def _sync_property_manager_email(synced: dict, rental: RentalProperty) -> None:
+    """Sync property manager primary contact email into registration_json."""
+    pm = rental.property_manager
+    if not (pm and pm.primary_contact and pm.primary_contact.email):
+        return
+    pm_dict = synced.setdefault("propertyManager", {})
+    if not isinstance(pm_dict, dict):
+        pm_dict = synced["propertyManager"] = {}
+    if pm.property_manager_type == PropertyManager.PropertyManagerType.BUSINESS:
+        pm_dict.setdefault("business", {}).setdefault("primaryContact", {})[
+            "emailAddress"
+        ] = pm.primary_contact.email
+    else:
+        pm_dict.setdefault("contact", {})["emailAddress"] = pm.primary_contact.email
+
+
+def _sync_normalized_fields_to_json(
+    enriched_json: dict, registration: Registration
+) -> dict:
+    """Sync normalized DB fields (unitAddress, jurisdiction, contact emails) into registration_json."""
+    rental = getattr(registration, "rental_property", None)
+    if not isinstance(rental, RentalProperty):
+        return enriched_json
+
+    synced = deepcopy(enriched_json)
+    _sync_address_and_jurisdiction(synced, rental)
+    _sync_contact_emails(synced, rental)
+    _sync_property_manager_email(synced, rental)
+    return synced
+
+
 def _process_single_registration(registration, app, stats):
     """Process a single registration for backfill."""
     try:
         stats["total_processed"] += 1
 
-        original_json = registration.registration_json
-        if original_json is None:
-            original_json = _get_json_from_application(registration, app)
-            if original_json is None:
+        existing_json = registration.registration_json
+        base_json = existing_json
+        is_partial = isinstance(existing_json, dict) and not existing_json.get(
+            "registrationType"
+        )
+        if base_json is None or is_partial:
+            reconstructed = _get_json_from_application(registration, app)
+            if reconstructed is not None:
+                base_json = reconstructed
+            elif base_json is None:
                 stats["total_skipped"] += 1
                 return
 
         enriched_json = RegistrationService._enrich_registration_json(  # pylint: disable=protected-access
-            original_json, registration
+            base_json, registration
         )
+        enriched_json = _sync_normalized_fields_to_json(enriched_json, registration)
 
-        if enriched_json != original_json:
+        if enriched_json != existing_json:
             registration.registration_json = enriched_json
             registration.save()
             stats["total_updated"] += 1
@@ -289,12 +368,184 @@ def backfill_registration_search(app, batch_size=100):
     app.logger.info(f"Total errors: {stats['total_errors']}")
 
 
+def backfill_interaction_recipients(app, batch_size=1000):
+    """Backfill interaction_recipients from customer_interactions meta_data JSONB."""
+    from strr_api.services.interaction import InteractionService
+
+    app.logger.info("Starting interaction recipients backfill...")
+    stats = InteractionService.backfill_interaction_recipients(batch_size=batch_size)
+    app.logger.info("--------------------------------------")
+    app.logger.info("Interaction recipients backfill completed!")
+    app.logger.info(f"Total processed: {stats['total_processed']}")
+    app.logger.info(f"Total recipients created: {stats['total_recipients_created']}")
+    app.logger.info(f"Total skipped: {stats['total_skipped']}")
+    app.logger.info(f"Total errors: {stats['total_errors']}")
+
+
+def _process_document_added_on_batch(rows, timestamps, sample_missing_keys):
+    """Apply GCS timestamps for a single keyset batch of documents."""
+    updates = []
+    batch_missing = 0
+    for doc_id, path in rows:
+        if (ts := timestamps.get(path)) is not None:
+            updates.append({"id": doc_id, "added_on": ts})
+        else:
+            batch_missing += 1
+            if len(sample_missing_keys) < 5:
+                sample_missing_keys.append(path)
+
+    if updates:
+        db.session.bulk_update_mappings(Document, updates)
+        db.session.commit()
+    return len(updates), batch_missing
+
+
+def _log_document_added_on_summary(app):
+    """Log post-backfill verification counts for documents.added_on."""
+    summary = db.session.query(
+        func.count(Document.id).label("total_docs"),
+        func.count(case((Document.added_on.is_(None), 1))).label("null_added_on"),
+        func.count(
+            case(
+                (
+                    (Document.added_on.isnot(None))
+                    & (extract("minute", Document.added_on) == 0)
+                    & (extract("second", Document.added_on) == 0),
+                    1,
+                )
+            )
+        ).label("remaining_on_hour"),
+    ).one()
+    precise_count = (
+        summary.total_docs - summary.null_added_on - summary.remaining_on_hour
+    )
+    app.logger.info(
+        "Post-backfill verification: total_docs=%d precise_timestamps=%d "
+        "null_added_on=%d remaining_on_hour=%d",
+        summary.total_docs,
+        precise_count,
+        summary.null_added_on,
+        summary.remaining_on_hour,
+    )
+
+
+def backfill_document_added_on(app, batch_size=1000):
+    """Backfill documents.added_on from GCS blob.time_created using list_blobs + keyset batching."""
+    job_start = time.perf_counter()
+    processed_count = 0
+    updated_count = 0
+    missing_in_gcs_count = 0
+    sample_missing_keys: list[str] = []
+    try:
+        bucket_id = app.config.get("GCP_CS_BUCKET_ID")
+        gcs_start = time.perf_counter()
+        timestamps = GCPStorageService.list_registration_document_creation_times()
+        app.logger.info(
+            "Loaded %d object timestamps from GCS bucket=%s in %.2fs.",
+            len(timestamps),
+            bucket_id,
+            time.perf_counter() - gcs_start,
+        )
+        if not timestamps:
+            app.logger.warning(
+                "No timestamps returned from GCS bucket=%s; skipping DB update.",
+                bucket_id,
+            )
+            return 0
+
+        missing_precision = or_(
+            Document.added_on.is_(None),
+            (
+                (extract("minute", Document.added_on) == 0)
+                & (extract("second", Document.added_on) == 0)
+            ),
+        )
+        last_id = 0
+        batch_num = 0
+        while True:
+            rows = (
+                db.session.query(Document.id, Document.path)
+                .filter(
+                    Document.id > last_id,
+                    Document.path.isnot(None),
+                    missing_precision,
+                )
+                .order_by(Document.id)
+                .limit(batch_size)
+                .all()
+            )
+            if not rows:
+                break
+
+            batch_num += 1
+            last_id = rows[-1][0]
+            processed_count += len(rows)
+            batch_updated, batch_missing = _process_document_added_on_batch(
+                rows, timestamps, sample_missing_keys
+            )
+            updated_count += batch_updated
+            missing_in_gcs_count += batch_missing
+            app.logger.info(
+                "Batch %d (last_id=%d): rows=%d updated=%d missing_in_gcs=%d "
+                "(cumulative processed=%d updated=%d missing=%d).",
+                batch_num,
+                last_id,
+                len(rows),
+                batch_updated,
+                batch_missing,
+                processed_count,
+                updated_count,
+                missing_in_gcs_count,
+            )
+
+        if sample_missing_keys:
+            app.logger.warning(
+                "%d documents had no matching blob in GCS (sample keys: %s).",
+                missing_in_gcs_count,
+                sample_missing_keys,
+            )
+        _log_document_added_on_summary(app)
+    except Exception:  # pylint: disable=broad-except
+        db.session.rollback()
+        app.logger.exception("Fatal error during document added_on backfill")
+
+    app.logger.info("--------------------------------------")
+    app.logger.info(
+        "Document added_on backfill completed in %.2fs: processed=%d updated=%d missing_in_gcs=%d",
+        time.perf_counter() - job_start,
+        processed_count,
+        updated_count,
+        missing_in_gcs_count,
+    )
+    return updated_count
+
+
 def run():
     """Run the backfiller job."""
     try:
         app = create_app()
         with app.app_context():
             app.logger.info("Starting backfiller job....")
+
+            if app.config.get("BACKFILL_DOCUMENT_ADDED_ON", False):
+                batch_size = app.config.get(
+                    "BACKFILL_DOCUMENT_ADDED_ON_BATCH_SIZE", 100
+                )
+                app.logger.info(
+                    "Running document added_on backfiller with batch size %s",
+                    batch_size,
+                )
+                backfill_document_added_on(app, batch_size=batch_size)
+
+            if app.config.get("BACKFILL_INTERACTION_RECIPIENTS", False):
+                batch_size = app.config.get(
+                    "BACKFILL_INTERACTION_RECIPIENTS_BATCH_SIZE", 1000
+                )
+                app.logger.info(
+                    "Running interaction recipients backfiller with batch size %s",
+                    batch_size,
+                )
+                backfill_interaction_recipients(app, batch_size=batch_size)
 
             if app.config.get("BACKFILL_REGISTRATION_SEARCH", False):
                 batch_size = app.config.get(

@@ -146,6 +146,14 @@ def test_get_jinja_template(cfg_app):
         assert tpl_reg_noc is not None
         assert "Notice of Consideration" in tpl_reg_noc.render(reg_num="SH-12345")
 
+        tpl_reg_suspended = el._get_jinja_template("STRATA_HOTEL_REGISTRATION_SUSPENDED")
+        assert tpl_reg_suspended is not None
+        assert "Suspended" in tpl_reg_suspended.render(reg_num="SH-12345")
+
+        tpl_reg_cancelled = el._get_jinja_template("STRATA_HOTEL_REGISTRATION_CANCELLED")
+        assert tpl_reg_cancelled is not None
+        assert "Cancelled" in tpl_reg_cancelled.render(reg_num="SH-12345")
+
 
 def test_get_expiry_date():
     assert "2026" in el._get_expiry_date(
@@ -351,21 +359,77 @@ def test_get_application_deep_link(cfg_app, registration_type, application_numbe
 
 @pytest.mark.parametrize("with_pm", [False, True])
 def test_get_registration_email_recipients(cfg_app, with_pm):
-    primary_contact = MagicMock(is_primary=True, contact=MagicMock(email="primary@example.com"))
-    secondary = MagicMock(is_primary=False)
+    primary_contact = MagicMock(is_primary=True, contact=MagicMock(email="PRIMARY@EXAMPLE.COM"))
+    secondary = MagicMock(is_primary=False, contact=MagicMock(email="secondary@example.com"))
     rp = MagicMock(contacts=[primary_contact, secondary])
     if with_pm:
-        rp.contacts = [primary_contact]
-        rp.property_manager = MagicMock(primary_contact=MagicMock(email="pm@example.com"))
+        rp.property_manager = MagicMock(
+            primary_contact=MagicMock(email=" primary@example.com ")
+        )  # duplicate with mixed case/spaces
     else:
         rp.property_manager = None
 
-    reg = MagicMock(registration_type=Registration.RegistrationType.HOST.value, rental_property=rp)
+    reg = MagicMock(
+        registration_type=Registration.RegistrationType.HOST.value,
+        rental_property=rp,
+        user=MagicMock(email="me@I.com"),  # IdP user email must not be included
+    )
     with cfg_app.app_context():
         out = el._get_registration_email_recipients(reg)
-    assert "primary@example.com" in out and "housing@test.gov" in out
-    if with_pm:
-        assert "pm@example.com" in out
+    recipients = out.split(",")
+    # Deduplication and lowercasing; non-primary contacts and IdP user email excluded
+    assert recipients.count("primary@example.com") == 1
+    assert "housing@test.gov" in recipients
+    assert "secondary@example.com" not in recipients
+    assert "me@i.com" not in recipients
+
+
+def test_extract_host_registration_emails_edge_cases(capsys):
+    reg_no_prop = MagicMock(
+        registration_number="H-NONE", rental_property=None, user=MagicMock(email="me@I.com")
+    )
+    assert el._extract_host_registration_emails(reg_no_prop) == []
+    assert "has no rental_property" in capsys.readouterr().out
+
+    rp_empty = MagicMock(contacts=None, property_manager=None)
+    assert (
+        el._extract_host_registration_emails(
+            MagicMock(registration_number="H-EMPTY", rental_property=rp_empty)
+        )
+        == []
+    )
+    assert "has no primary property contact email" in capsys.readouterr().out
+
+    missing_contact = MagicMock(is_primary=True, contact=None)
+    blank_email = MagicMock(is_primary=True, contact=MagicMock(email=""))
+    co_host = MagicMock(is_primary=False, contact=MagicMock(email="cohost@example.com"))
+    primary = MagicMock(is_primary=True, contact=MagicMock(email="primary@example.com"))
+    pm = MagicMock(
+        primary_contact=None, contact=MagicMock(email=None, email_address="pm@example.com")
+    )
+    rp_edge = MagicMock(
+        contacts=[missing_contact, blank_email, co_host, primary],
+        property_manager=pm,
+    )
+    reg_edge = MagicMock(rental_property=rp_edge, user=MagicMock(email="me@I.com"))
+    assert el._extract_host_registration_emails(reg_edge) == [
+        "primary@example.com",
+        "pm@example.com",
+    ]
+
+
+def test_normalize_and_deduplicate_emails():
+    raw = [
+        " Host@Example.com ",
+        "host@example.com",
+        "HOST@EXAMPLE.COM",
+        "",
+        None,
+        "  ",
+        "other@example.com",
+    ]
+    deduped = el._normalize_and_deduplicate_emails(raw)
+    assert deduped == ["host@example.com", "other@example.com"]
 
 
 @patch.object(el.ApplicationSerializer, "to_dict")
@@ -559,3 +623,26 @@ def test_get_application_update_email_content_for_strata_hotel_noc(mock_to_dict,
         == "https://strata.test.registry.gov.bc.ca/en-CA/strata-hotel/application/SH-9999"
     )
     assert email["content"]["body"] == "<html>sh app noc</html>"
+
+
+def test_fail_orphaned_interaction_skips_key_fallback_without_record():
+    """With no uuid match and no resolvable record, the shared key is not used to guess a row."""
+    info = el.EmailInfo(
+        email_type="HOST_RENEWAL_REMINDER",
+        registration_number="H000000000",
+        interaction="2026:TEST_NOTIFICATION:40",
+        interaction_uuid="00000000-0000-0000-0000-000000000000",
+    )
+    with (
+        patch("strr_api.models.CustomerInteraction") as interaction_model,
+        patch.object(el.Application, "find_by_application_number", return_value=None),
+        patch.object(
+            el.RegistrationService, "find_by_registration_number", return_value=None
+        ) as find_registration,
+    ):
+        interaction_model.find_by_uuid.return_value = None
+        el._fail_orphaned_interaction(info, "Unhandled email_type")
+
+    find_registration.assert_called_once_with("H000000000")
+    fetched = [name for name, *_ in interaction_model.query.mock_calls]
+    assert not [name for name in fetched if name.endswith(("first", "one_or_none", "all"))]

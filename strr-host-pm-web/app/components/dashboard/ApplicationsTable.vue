@@ -99,7 +99,8 @@ const mapApplicationsList = (applications: HostApplicationResp['applications']):
       localGovernment: app.registration?.strRequirements?.organizationNm || t('text.notAvailable'),
       dateSubmitted: app.header.applicationDateTime,
       applicationNumber: app.header.applicationNumber,
-      paymentToken: app.header.paymentToken
+      paymentToken: app.header.paymentToken,
+      hasEmailDeliveryFailure: hasRecordEmailDeliveryFailure(app)
     }
   })
 }
@@ -148,11 +149,15 @@ const fetchApplications = async () => {
 
 const { data: applicationsResp, status: applicationsStatus, refresh: refreshApplications } = await useAsyncData(
   'host-applications-list',
-  useDebounceFn(fetchApplications, 500),
-  {
-    watch: [() => accountStore.currentAccount.id, applicationsPage, searchText],
-    default: () => ({ applications: [], total: 0, filteredCount: 0 })
-  }
+  fetchApplications,
+  { default: () => ({ applications: [], total: 0, filteredCount: 0 }) }
+)
+
+// debounced so search typing doesn't refetch per keystroke; the initial fetch above runs immediately
+watchDebounced(
+  [() => accountStore.currentAccount.id, applicationsPage, searchText],
+  () => refreshApplications(),
+  { debounce: 500 }
 )
 
 const applicationsList = computed(() => mapApplicationsList(applicationsResp.value?.applications || []))
@@ -254,14 +259,27 @@ function handlePayNow (row: ApplicationRow) {
       :ui="tableUI"
     >
       <template #number-data="{ row }">
-        <NuxtLink
-          v-if="!isDraftApplication(row)"
-          :to="getApplicationDetailsPath(row.applicationNumber)"
-          class="w-fit text-bcGovColor-activeBlue hover:underline"
-        >
-          {{ row.number }}
-        </NuxtLink>
-        <span v-else>{{ row.number }}</span>
+        <div class="flex flex-col gap-1">
+          <NuxtLink
+            v-if="!isDraftApplication(row)"
+            :to="getApplicationDetailsPath(row.applicationNumber)"
+            class="w-fit text-bcGovColor-activeBlue hover:underline"
+          >
+            {{ row.number }}
+          </NuxtLink>
+          <span v-else>{{ row.number }}</span>
+          <div v-if="row.hasEmailDeliveryFailure" class="flex flex-wrap gap-1">
+            <UBadge
+              color="yellow"
+              variant="subtle"
+              size="xs"
+              class="text-xs"
+              data-testid="host-email-failure-badge"
+            >
+              {{ $t('page.dashboardBadges.emailDeliveryFailure') }}
+            </UBadge>
+          </div>
+        </div>
       </template>
 
       <template #address-data="{ row }">

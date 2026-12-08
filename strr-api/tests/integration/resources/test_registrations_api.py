@@ -11,9 +11,12 @@ from strr_api.enums.enum import ChannelType, ErrorMessage, InteractionStatus, Re
 from strr_api.models import CustomerInteraction, Events
 from strr_api.models.rental import Document
 from tests.integration.helpers import (
+    PDF_BYTES,
     assert_json_keys,
+    assert_rejected_by_upload_size_cap,
     assert_status,
     assert_unauthenticated_returns_401_for_protected_prefix,
+    oversized_upload_bytes,
 )
 from tests.integration.registration_seed import (
     seed_applicant_visible_registration_event,
@@ -273,7 +276,7 @@ def test_post_registration_document_rejected_without_noc(client, headers_public_
     rv = client.post(
         f"/registrations/{rid}/documents",
         headers=headers_public_user(),
-        data={"file": (BytesIO(b"hello"), "note.txt")},
+        data={"file": (BytesIO(PDF_BYTES), "note.pdf")},
         content_type="multipart/form-data",
     )
     assert_status(rv, HTTPStatus.BAD_REQUEST)
@@ -303,13 +306,64 @@ def test_post_registration_document_ok_when_noc_pending_patched_upload(
         rv = client.post(
             f"/registrations/{rid}/documents",
             headers=headers_public_user(),
-            data={"file": (BytesIO(b"hello-noc"), "noc-doc.txt"), "documentType": "OTHERS"},
+            data={"file": (BytesIO(PDF_BYTES), "noc-doc.pdf"), "documentType": "OTHERS"},
             content_type="multipart/form-data",
         )
     assert_status(rv, HTTPStatus.CREATED)
     body = rv.get_json()
     keys = {d.get("fileKey") for d in (body.get("documents") or [])}
     assert "host-noc-upload-key-01" in keys
+
+
+def test_post_registration_document_contents_mismatch_bad_request(
+    client,
+    session,
+    headers_public_user,
+    serializable_host_registration,
+):
+    """A PDF uploaded as a JPEG is rejected with 400 and never reaches storage."""
+    from strr_api.models.rental import Registration as RegistrationModel
+
+    rid = serializable_host_registration["registration_id"]
+    reg = session.get(RegistrationModel, rid)
+    assert reg is not None
+    reg.noc_status = RegistrationNocStatus.NOC_PENDING
+    session.flush()
+    with patch("strr_api.services.document_service.DocumentService.upload_document") as mock_upload:
+        rv = client.post(
+            f"/registrations/{rid}/documents",
+            headers=headers_public_user(),
+            data={"file": (BytesIO(PDF_BYTES), "photo.jpg"), "documentType": "OTHERS"},
+            content_type="multipart/form-data",
+        )
+    assert_status(rv, HTTPStatus.BAD_REQUEST)
+    assert "do not match" in (rv.get_json().get("message") or "")
+    mock_upload.assert_not_called()
+
+
+def test_post_registration_document_oversized_request_rejected(
+    client,
+    session,
+    headers_public_user,
+    serializable_host_registration,
+):
+    """The request size is capped before the file is validated or stored."""
+    from strr_api.models.rental import Registration as RegistrationModel
+
+    rid = serializable_host_registration["registration_id"]
+    reg = session.get(RegistrationModel, rid)
+    assert reg is not None
+    reg.noc_status = RegistrationNocStatus.NOC_PENDING
+    session.flush()
+    with patch("strr_api.services.document_service.DocumentService.upload_document") as mock_upload:
+        rv = client.post(
+            f"/registrations/{rid}/documents",
+            headers=headers_public_user(),
+            data={"file": (BytesIO(oversized_upload_bytes()), "big.pdf"), "documentType": "OTHERS"},
+            content_type="multipart/form-data",
+        )
+    assert_rejected_by_upload_size_cap(rv)
+    mock_upload.assert_not_called()
 
 
 def test_post_registration_document_bl_upload_ok_without_noc_when_affected_municipality(
@@ -328,7 +382,7 @@ def test_post_registration_document_bl_upload_ok_without_noc_when_affected_munic
             f"/registrations/{rid}/documents",
             headers=headers_public_user(),
             data={
-                "file": (BytesIO(b"bl-doc"), "bl.pdf"),
+                "file": (BytesIO(PDF_BYTES), "bl.pdf"),
                 "documentType": bl_type,
                 "isUploadedFromAffectedMunicipality": "true",
             },
@@ -352,7 +406,7 @@ def test_post_registration_document_bl_type_still_requires_noc_without_municipal
         f"/registrations/{rid}/documents",
         headers=headers_public_user(),
         data={
-            "file": (BytesIO(b"bl-doc"), "bl.pdf"),
+            "file": (BytesIO(PDF_BYTES), "bl.pdf"),
             "documentType": bl_type,
         },
         content_type="multipart/form-data",
@@ -445,9 +499,18 @@ def test_patch_registration_email_rejects_non_host(
     "payload",
     [
         _email_update_payload("not-an-email"),
+        {"secondaryContact": {"emailAddress": "not-an-email"}},
+        {"propertyManager": {"contact": {"emailAddress": "not-an-email"}}},
+        {"propertyManager": {"business": {"primaryContact": {"emailAddress": "not-an-email"}}}},
         {},
     ],
-    ids=["invalid_email_format", "empty_body"],
+    ids=[
+        "invalid_primary_email",
+        "invalid_secondary_email",
+        "invalid_pm_contact_email",
+        "invalid_pm_business_email",
+        "empty_body",
+    ],
 )
 def test_patch_registration_bad_request_payloads(client, headers_public_user, serializable_host_registration, payload):
     """Test invalid registration PATCH payloads are rejected by schema validation."""
@@ -455,6 +518,93 @@ def test_patch_registration_bad_request_payloads(client, headers_public_user, se
     rv = client.patch(f"/registrations/{rid}", headers=headers_public_user(), json=payload)
 
     assert_status(rv, HTTPStatus.BAD_REQUEST)
+
+
+def test_patch_registration_secondary_contact_and_property_manager_email_ok(
+    client, session, headers_public_user, serializable_host_registration
+):
+    """Test updating secondary contact and property manager emails via PATCH endpoint."""
+    from datetime import datetime
+
+    from strr_api.models import Address, Contact, PropertyContact, PropertyManager
+    from strr_api.models.rental import Registration as RegistrationModel
+
+    rid = serializable_host_registration["registration_id"]
+    reg = session.get(RegistrationModel, rid)
+    assert reg is not None
+
+    # Seed secondary contact and property manager on the registration's rental property
+    mail_addr = Address(
+        country="CA",
+        street_address="300 CoHost St",
+        city="Victoria",
+        province="BC",
+        postal_code="V8V1C3",
+    )
+    session.add(mail_addr)
+    session.flush()
+
+    sec_contact = Contact(
+        firstname="Sec",
+        lastname="Host",
+        email="cohost-old@example.test",
+        phone_number="250-555-0200",
+        address_id=mail_addr.id,
+        date_of_birth=datetime(1990, 1, 1).date(),
+    )
+    pm_contact = Contact(
+        firstname="Prop",
+        lastname="Manager",
+        email="pm-old@example.test",
+        phone_number="250-555-0300",
+        address_id=mail_addr.id,
+    )
+    session.add_all([sec_contact, pm_contact])
+    session.flush()
+
+    sec_pc = PropertyContact(
+        property_id=reg.rental_property.id,
+        contact_id=sec_contact.id,
+        is_primary=False,
+        contact_type=PropertyContact.ContactType.INDIVIDUAL,
+    )
+    pm = PropertyManager(
+        property_manager_type=PropertyManager.PropertyManagerType.INDIVIDUAL,
+        primary_contact_id=pm_contact.id,
+    )
+    session.add_all([sec_pc, pm])
+    session.flush()
+    reg.rental_property.property_manager_id = pm.id
+    session.flush()
+
+    # Patch secondary contact email
+    rv_sec = client.patch(
+        f"/registrations/{rid}",
+        headers=headers_public_user(),
+        json={"secondaryContact": {"emailAddress": "cohost-new@example.com"}},
+    )
+    assert_status(rv_sec, HTTPStatus.OK)
+    data_sec = assert_json_keys(rv_sec, "id", "secondaryContact")
+    assert data_sec["secondaryContact"]["emailAddress"] == "cohost-new@example.com"
+    assert sec_contact.email == "cohost-new@example.com"
+
+    # Patch property manager email
+    rv_pm = client.patch(
+        f"/registrations/{rid}",
+        headers=headers_public_user(),
+        json={"propertyManager": {"contact": {"emailAddress": "pm-new@example.com"}}},
+    )
+    assert_status(rv_pm, HTTPStatus.OK)
+    data_pm = assert_json_keys(rv_pm, "id", "propertyManager")
+    assert data_pm["propertyManager"]["contact"]["emailAddress"] == "pm-new@example.com"
+    assert pm_contact.email == "pm-new@example.com"
+
+    # Verify audit events were recorded for both updates
+    events = Events.fetch_registration_events(rid, applicant_visible_events_only=False)
+    reg_updated_events = [e for e in events if e.event_name == Events.EventName.REGISTRATION_UPDATED]
+    assert len(reg_updated_events) == 2
+    recorded_fields = {json.loads(e.details)["changes"][0]["field"] for e in reg_updated_events}
+    assert recorded_fields == {"secondaryContact.emailAddress", "propertyManager.contact.emailAddress"}
 
 
 def test_patch_registration_no_change_no_event(client, session, headers_public_user, serializable_host_registration):

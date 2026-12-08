@@ -25,41 +25,50 @@ const getEmailEventRecipients = (event: FilingHistoryEvent): EmailRecipientStatu
   return Array.isArray(structured.recipientStatuses) ? structured.recipientStatuses : []
 }
 
-const isTransientDeliveryFailure = (providerStatus: string, failureType: string): boolean => {
-  return (
-    providerStatus === 'TEMPORARY_FAILURE' ||
-    providerStatus === 'TECHNICAL_FAILURE' ||
-    failureType === 'temporary' ||
-    failureType === 'technical'
+const FAILURE_TYPE_TOKENS = new Set([
+  'PERMANENT',
+  'TEMPORARY',
+  'TECHNICAL',
+  'PERMANENT_FAILURE',
+  'TEMPORARY_FAILURE',
+  'TECHNICAL_FAILURE',
+  'PERMANENT_BOUNCE',
+  'MAILBOX_FULL',
+  'GATEWAY_ERROR',
+  'SUPPRESSION_LIST'
+])
+
+export const hasRecordEmailDeliveryFailure = (record: any): boolean => {
+  return Boolean(
+    record?.header?.hasEmailDeliveryFailure ||
+    record?.header?.has_email_delivery_failure ||
+    record?.hasEmailDeliveryFailure ||
+    record?.has_email_delivery_failure
   )
 }
 
-const isPermanentDeliveryFailure = (
-  recipient: EmailRecipientStatus,
-  event: FilingHistoryEvent
-): boolean => {
+const isDeliveryFailure = (recipient: EmailRecipientStatus): boolean => {
   const status = (recipient.status || '').toUpperCase()
   const providerStatus = (recipient.provider_status || '').toUpperCase()
-  const failureType = (recipient.failure_type || '').toLowerCase()
+  const failureType = (recipient.failure_type || '').toUpperCase()
 
-  const isFailure =
-    status === 'FAILED' ||
-    event.eventName === FilingHistoryEventName.EMAIL_FAILED ||
-    providerStatus === 'PERMANENT_FAILURE' ||
-    failureType === 'permanent'
-
-  return isFailure && !isTransientDeliveryFailure(providerStatus, failureType)
+  return (
+    FAILURE_RECIPIENT_STATUSES.has(status) ||
+    FAILURE_RECIPIENT_STATUSES.has(providerStatus) ||
+    providerStatus === 'VIRUS_SCAN_FAILED' ||
+    FAILURE_TYPE_TOKENS.has(failureType)
+  )
 }
 
-const isSuccessfulDelivery = (
-  recipient: EmailRecipientStatus,
-  event: FilingHistoryEvent
-): boolean => {
+const isSuccessfulDelivery = (recipient: EmailRecipientStatus): boolean => {
   const status = (recipient.status || '').toUpperCase()
+  const providerStatus = (recipient.provider_status || '').toUpperCase()
+
   return (
     status === 'DELIVERED' ||
     status === 'SENT' ||
-    event.eventName === FilingHistoryEventName.EMAIL_DELIVERED
+    providerStatus === 'DELIVERED' ||
+    providerStatus === 'SENT'
   )
 }
 
@@ -102,12 +111,12 @@ export const evaluateEmailDeliveryStatus = (
         continue
       }
 
-      if (isPermanentDeliveryFailure(recipient, event)) {
+      if (isDeliveryFailure(recipient)) {
         hasResolved = false
         latestFailedEvent = event
         latestFailureReason = recipient.failure_reason || undefined
-        latestFailureType = recipient.provider_status || recipient.failure_type || 'PERMANENT_FAILURE'
-      } else if (isSuccessfulDelivery(recipient, event)) {
+        latestFailureType = recipient.provider_status || recipient.failure_type || 'FAILED'
+      } else if (isSuccessfulDelivery(recipient)) {
         hasResolved = true
         latestFailedEvent = null
         latestFailureReason = undefined

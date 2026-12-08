@@ -1,0 +1,37 @@
+diff --git a/dist/node/chunks/node.js b/dist/node/chunks/node.js
+index a47acb481201378367b65c6fe8705656188068b0..a4eb64727952ce037ef508bb10c21359f574ea36 100644
+--- a/dist/node/chunks/node.js
++++ b/dist/node/chunks/node.js
+@@ -7705,7 +7705,8 @@ function oxcPlugin(config) {
+ 	const getModifiedOxcTransformOptions = (oxcTransformOptions, id, code, environment) => {
+ 		const result = {
+ 			...oxcTransformOptions,
+-			sourcemap: environment.mode !== "build" || !!environment.config.build.sourcemap
++			sourcemap: environment.mode !== "build" || !!environment.config.build.sourcemap,
++			tsconfig: environment.config.isBundled ? false : void 0
+ 		};
+ 		const jsxOptions = result.jsx;
+ 		const [filepath] = id.split("?");
+@@ -7721,22 +7722,6 @@ function oxcPlugin(config) {
+ 	return {
+ 		name: "vite:oxc",
+ 		applyToEnvironment(environment) {
+-			if (environment.config.isBundled) {
+-				const { jsxInject, include = /\.(m?ts|[jt]sx)$/, exclude = /\.js$/, jsxRefreshInclude, jsxRefreshExclude, ..._transformOptions } = environment.config.oxc;
+-				const transformOptions = _transformOptions;
+-				transformOptions.sourcemap = environment.config.mode !== "build" || !!environment.config.build.sourcemap;
+-				return viteTransformPlugin({
+-					root: environment.config.root,
+-					tsconfig: environment.config.tsconfig,
+-					include,
+-					exclude,
+-					jsxRefreshInclude,
+-					jsxRefreshExclude,
+-					isServerConsumer: environment.config.consumer === "server",
+-					jsxInject,
+-					transformOptions
+-				});
+-			}
+ 			return true;
+ 		},
+ 		configureServer(_server) {

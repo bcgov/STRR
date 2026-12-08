@@ -1,5 +1,5 @@
 import { mountSuspended } from '@nuxt/test-utils/runtime'
-import { describe, it, expect, vi, beforeAll } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { baseEnI18n } from '../mocks/i18n'
 import { mockApplication, mockStoredDocuments } from '../mocks/mockedData'
@@ -19,6 +19,8 @@ import {
 } from '#components'
 import { PropertyHostType } from '~/enums/property-type'
 import { PrExemptionReason } from '~/enums/pr-exemption-reason'
+import { RentalUnitSetupOption } from '~/enums/rental-unit-setup-types'
+import { StrrFeeCode } from '#imports'
 
 const unitDetails = ref(mockApplication.registration.unitDetails)
 
@@ -133,6 +135,15 @@ vi.mock('@/stores/hostApplication', () => ({
   })
 }))
 
+vi.mock('@/stores/hostPermit', () => ({
+  useHostPermitStore: () => ({
+    isRegistrationRenewal: ref(false),
+    openDocInNewTab: vi.fn(),
+    getDocument: vi.fn(),
+    $reset: vi.fn()
+  })
+}))
+
 vi.mock('@/composables/useConnectNav', () => ({
   useConnectNav: () => ({
     handlePaymentRedirect: vi.fn()
@@ -162,14 +173,19 @@ vi.mock('@/composables/useHostFeatureFlags', () => ({
   })
 }))
 
+const { fetchStrrFees, getApplicationFee } = vi.hoisted(() => ({
+  fetchStrrFees: vi.fn().mockResolvedValue({
+    fee1: { amount: 100, feeCode: 'STR_HOST_1' },
+    fee2: { amount: 450, feeCode: 'STR_HOST_2' },
+    fee3: { amount: 100, feeCode: 'STR_HOST_3' }
+  }),
+  getApplicationFee: vi.fn().mockReturnValue({ amount: 100, feeCode: 'STR_HOST_1' })
+}))
+
 vi.mock('@/composables/useHostApplicationFee', () => ({
   useHostApplicationFee: () => ({
-    fetchStrrFees: vi.fn().mockResolvedValue({
-      fee1: { amount: 100, feeCode: 'STR_HOST_1' },
-      fee2: { amount: 450, feeCode: 'STR_HOST_2' },
-      fee3: { amount: 100, feeCode: 'STR_HOST_3' }
-    }),
-    getApplicationFee: vi.fn().mockReturnValue({ amount: 100, feeCode: 'STR_HOST_1' })
+    fetchStrrFees,
+    getApplicationFee
   })
 }))
 
@@ -257,6 +273,79 @@ describe('Application Page', () => {
       const defineRentalForm = wrapper.findComponent({ name: 'FormDefineYourRental' })
       expect(defineRentalForm.exists()).toBe(true)
     })
+  })
+})
+
+describe('Application Page placeholder service fee', () => {
+  const mountPage = async () => {
+    await mountSuspended(Application, {
+      global: {
+        plugins: [baseEnI18n],
+        stubs: { ConnectSpinner: true, FormDefineYourRental: true }
+      }
+    })
+    await flushPromises()
+  }
+
+  beforeEach(() => {
+    useConnectFeeStore().placeholderFeeItem.serviceFees = 0
+    useConnectFeeStore().placeholderFeeItem.tax.gst = 0
+  })
+
+  it('sets the placeholder GST from the fetched host fee', async () => {
+    fetchStrrFees.mockResolvedValueOnce({
+      fee1: { amount: 100, feeCode: 'STR_HOST_1', serviceFees: 1.5, tax: { gst: 0.08, pst: 0 } },
+      fee2: undefined,
+      fee3: undefined
+    })
+    await mountPage()
+    expect(useConnectFeeStore().placeholderFeeItem.tax.gst).toBe(0.08)
+  })
+
+  it('sets the placeholder service fee from the fetched host fee', async () => {
+    fetchStrrFees.mockResolvedValueOnce({
+      fee1: { amount: 100, feeCode: 'STR_HOST_1', serviceFees: 1.5 },
+      fee2: { amount: 450, feeCode: 'STR_HOST_2', serviceFees: 1.5 },
+      fee3: { amount: 100, feeCode: 'STR_HOST_3', serviceFees: 1.5 }
+    })
+    await mountPage()
+    expect(useConnectFeeStore().placeholderFeeItem.serviceFees).toBe(1.5)
+  })
+
+  it('keeps a numeric placeholder service fee when the host fees cannot be fetched', async () => {
+    fetchStrrFees.mockResolvedValueOnce({ fee1: undefined, fee2: undefined, fee3: undefined })
+    await mountPage()
+    expect(useConnectFeeStore().placeholderFeeItem.serviceFees).toBe(0)
+  })
+})
+
+describe('Application Page application fee', () => {
+  const originalUnitDetails = unitDetails.value
+
+  beforeEach(() => {
+    unitDetails.value = {
+      ...originalUnitDetails,
+      rentalUnitSetupOption: RentalUnitSetupOption.PRIMARY_RESIDENCE_OR_SHARED_SPACE
+    }
+    getApplicationFee.mockReturnValueOnce({ filingTypeCode: StrrFeeCode.STR_HOST_1, filingFees: 100 })
+  })
+
+  afterEach(() => {
+    unitDetails.value = originalUnitDetails
+  })
+
+  it('adds the fee when jumping straight to Review and Confirm', async () => {
+    const wrapper = await mountSuspended(Application, {
+      global: {
+        plugins: [baseEnI18n],
+        stubs: { ConnectSpinner: true, FormDefineYourRental: true, FormReview: true }
+      }
+    })
+    await flushPromises()
+    // the stepper only re-validates steps 1-3 after it moves to Review
+    await wrapper.findComponent(ConnectStepper).vm.setActiveStep(3)
+    await flushPromises()
+    expect(useConnectFeeStore().fees[StrrFeeCode.STR_HOST_1]).toBeDefined()
   })
 })
 

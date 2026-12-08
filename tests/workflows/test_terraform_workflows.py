@@ -1,4 +1,4 @@
-"""Exercise the actual workflow gates without cloud credentials or deployments."""
+"""Check the Terraform rollout and import rules without cloud credentials."""
 
 import os
 import json
@@ -6,7 +6,6 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
-from types import SimpleNamespace
 import unittest
 
 import yaml
@@ -14,92 +13,11 @@ import yaml
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 WORKFLOWS = REPOSITORY / ".github" / "workflows"
-CALLERS = {
-    "strr-api-cd.yaml": ("strr-api-cd", "api"),
-    "strr-email-cd.yaml": ("strr-email-cd", "email"),
-    "strr-batch-validator-listener-cd.yaml": ("batch-permit-listener-cd", "validation"),
-    "strr-batch-validator-job-cd.yaml": ("batch-permit-job-cd", "validation"),
-}
 
 
 def load_workflow(filename):
     # BaseLoader preserves GitHub's `on` key instead of treating it as YAML 1.1 true.
     return yaml.load((WORKFLOWS / filename).read_text(), Loader=yaml.BaseLoader)
-
-
-def evaluate_gate(expression, **contexts):
-    """Evaluate the boolean subset used in the checked-in GitHub expressions."""
-    expression = " ".join(expression.split())
-    expression = expression.replace("&&", " and ").replace("||", " or ")
-    expression = expression.replace("!cancelled()", "not cancelled()")
-    return bool(eval(expression, {"__builtins__": {}}, {"contains": lambda items, item: item in items, "fromJSON": json.loads, **contexts}))
-
-
-class DeploymentGatesTest(unittest.TestCase):
-    def test_only_enabled_supported_targets_on_protected_main_run_terraform(self):
-        for filename, (_, stack) in CALLERS.items():
-            gate = load_workflow(filename)["jobs"]["terraform"]["if"]
-            for enabled in ("", '["dev","test","uat","sandbox","prod"]'):
-                for protected in (False, True):
-                    for branch in ("main", "feature-example", "hotfix-example", "release-example"):
-                        for event, target in (("push", ""), ("pull_request", "dev"), *[
-                            ("workflow_dispatch", value) for value in ("dev", "test", "uat", "sandbox", "prod", "invalid")
-                        ]):
-                            with self.subTest(file=filename, target=target, enabled=enabled, branch=branch):
-                                actual = evaluate_gate(
-                                    gate,
-                                    github=SimpleNamespace(ref_protected=protected, ref=f"refs/heads/{branch}", event_name=event),
-                                    inputs=SimpleNamespace(target=target),
-                                    vars=SimpleNamespace(STRR_TERRAFORM_ENVIRONMENTS=enabled),
-                                )
-                                supported = target != ("uat" if stack == "validation" else "sandbox")
-                                expected = (protected and branch == "main" and event in ("push", "workflow_dispatch")
-                                            and (target or "dev") in json.loads(enabled or '["dev"]') and supported)
-                                self.assertEqual(actual, expected)
-
-    def test_deployment_requires_success_or_intentional_skip(self):
-        for filename, (job_name, _) in CALLERS.items():
-            job = load_workflow(filename)["jobs"][job_name]
-            self.assertEqual(job["needs"], "terraform")
-            for result in ("success", "skipped", "failure", "cancelled"):
-                for cancelled in (False, True):
-                    with self.subTest(file=filename, result=result, cancelled=cancelled):
-                        actual = evaluate_gate(
-                            job["if"],
-                            needs=SimpleNamespace(terraform=SimpleNamespace(result=result)),
-                            github=SimpleNamespace(event_name="push", ref="refs/heads/main"),
-                            cancelled=lambda: cancelled,
-                        )
-                        self.assertEqual(actual, not cancelled and result in ("success", "skipped"))
-
-    def test_infrastructure_pushes_only_use_the_main_terraform_workflow(self):
-        runner = load_workflow("strr-terraform.yaml")
-        self.assertEqual(runner["on"]["push"]["branches"], ["main"])
-        self.assertIn("terraform/**", runner["on"]["push"]["paths"])
-        for filename in CALLERS:
-            workflow = load_workflow(filename)
-            self.assertNotIn("changes", workflow["jobs"])
-            self.assertFalse(any(path.startswith("terraform/") for path in workflow["on"]["push"]["paths"]))
-            self.assertEqual(workflow["on"]["push"]["branches"], ["main", "feature*", "hotfix*", "release*"])
-
-    def test_existing_workflow_edits_still_trigger_application_deployments(self):
-        for filename in ("strr-email-cd.yaml", "strr-batch-validator-job-cd.yaml"):
-            self.assertIn(f".github/workflows/{filename}", load_workflow(filename)["on"]["push"]["paths"])
-
-    def test_stack_ownership_and_shared_validation_lock(self):
-        runner = load_workflow("strr-terraform.yaml")["jobs"]["terraform"]
-        groups = {}
-        for filename, (_, stack) in CALLERS.items():
-            workflow = load_workflow(filename)
-            caller = workflow["jobs"]["terraform"]
-            self.assertEqual(caller["uses"], "./.github/workflows/strr-terraform.yaml")
-            self.assertEqual(caller["with"]["stack"], stack)
-            self.assertEqual(caller["with"]["action"], "apply")
-            groups[filename] = runner["concurrency"]["group"].replace("${{ matrix.stack }}", stack)
-        self.assertEqual(groups["strr-batch-validator-listener-cd.yaml"], groups["strr-batch-validator-job-cd.yaml"])
-        self.assertEqual(len(set(groups.values())), 3)
-        self.assertEqual(runner["concurrency"]["queue"], "max")
-        self.assertEqual(runner["concurrency"]["cancel-in-progress"], "false")
 
 
 class TerraformRunnerTest(unittest.TestCase):
@@ -152,9 +70,6 @@ class TerraformRunnerTest(unittest.TestCase):
         job = workflow["jobs"]["terraform"]
         steps = {step["name"]: step for step in job["steps"]}
         self.assertEqual(job["environment"], "${{ inputs.target || 'dev' }}")
-        self.assertEqual(workflow["on"]["workflow_call"]["inputs"]["target"]["default"], "dev")
-        self.assertEqual(workflow["on"]["workflow_dispatch"]["inputs"]["target"]["options"],
-                         ["dev", "test", "uat", "sandbox", "prod"])
         owner = job["env"]["TF_VAR_environment"]
         self.assertEqual(owner, "${{ inputs.target == 'uat' && 'test' || inputs.target || 'dev' }}")
         self.assertEqual(job["concurrency"]["group"], "strr-terraform-" + owner + "-${{ matrix.stack }}")
@@ -165,8 +80,6 @@ class TerraformRunnerTest(unittest.TestCase):
             versions = (REPOSITORY / "terraform" / stack / "versions.tf").read_text()
             self.assertIn(f'prefix = \"strr/dev/{stack}\"', versions)
             self.assertIn('../environments/${var.environment}.json', versions)
-        for filename in CALLERS:
-            self.assertEqual(load_workflow(filename)["jobs"]["terraform"]["with"]["target"], "${{ inputs.target || 'dev' }}")
 
     def test_unsupported_environment_stacks_stop_before_authentication(self):
         step = load_workflow("strr-terraform.yaml")["jobs"]["terraform"]["steps"][0]

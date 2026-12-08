@@ -44,6 +44,10 @@ export const useExaminerStore = defineStore('strr/examiner-store', () => {
   })
   const hasRegistrationNumber = computed(() => !!activeHeader.value?.registrationNumber)
   const isHostApplication = computed(() => activeReg.value?.registrationType === ApplicationType.HOST)
+  const isStrataHotelApplication = computed(() =>
+    activeReg.value?.registrationType === ApplicationType.STRATA_HOTEL
+  )
+  const isNotesSupported = computed(() => isHostApplication.value || isStrataHotelApplication.value)
   const _isAssignedToUser = ref(false)
 
   const snapshotInfo = ref<ApiSnapshot>({} as ApiSnapshot)
@@ -79,6 +83,7 @@ export const useExaminerStore = defineStore('strr/examiner-store', () => {
   const isEditingRegistrationEmail = ref(false)
   const hasUnsavedRegistrationEmailChanges = ref(false)
   const registrationEmailToEdit = ref<string>('')
+  const registrationEmailContactType = ref<HostContactType>('primaryContact')
   const rentalUnitAddressSchema = computed(() => z.object({
     addressLineTwo: z.string().optional().default(''),
     city: z.string().min(1, t('validation.address.city')),
@@ -127,10 +132,14 @@ export const useExaminerStore = defineStore('strr/examiner-store', () => {
     emailAddress: z.string().trim().min(1, t('validation.required')).email(t('validation.email'))
   }))
 
-  const startEditRegistrationEmail = () => {
+  const startEditRegistrationEmail = (contactType: HostContactType = 'primaryContact') => {
     resetEditRentalUnitAddress()
     isFilingHistoryOpen.value = false
-    registrationEmailToEdit.value = activeReg.value?.primaryContact?.emailAddress || ''
+    registrationEmailContactType.value = contactType
+    registrationEmailToEdit.value = getHostContactEmail(
+      activeReg.value as HostRegistrationResp | undefined,
+      contactType
+    )
     isEditingRegistrationEmail.value = true
     hasUnsavedRegistrationEmailChanges.value = false
   }
@@ -138,6 +147,7 @@ export const useExaminerStore = defineStore('strr/examiner-store', () => {
   const resetEditRegistrationEmail = () => {
     isEditingRegistrationEmail.value = false
     registrationEmailToEdit.value = ''
+    registrationEmailContactType.value = 'primaryContact'
     hasUnsavedRegistrationEmailChanges.value = false
   }
 
@@ -213,7 +223,8 @@ export const useExaminerStore = defineStore('strr/examiner-store', () => {
     submissionDate: { start: null, end: null },
     lastModified: { start: null, end: null },
     localGov: '',
-    adjudicator: ''
+    adjudicator: '',
+    hasEmailFailure: false
   })
 
   // approval method statuses to show how registration was approved (via its application status)
@@ -385,14 +396,18 @@ export const useExaminerStore = defineStore('strr/examiner-store', () => {
     if (tableFilters.adjudicator) {
       queryParams.assignee = tableFilters.adjudicator
     }
+    if (tableFilters.hasEmailFailure) {
+      queryParams.hasEmailFailure = true
+    }
     return queryParams
   }
 
   const fetchApplications = () => {
     const { applicationStatuses, registrationStatuses } = processStatusFilters(tableFilters.status)
     const applicationsOnly = isSplitDashboardTableEnabled.value
+    const emailFailureFilter = tableFilters.hasEmailFailure ? { hasEmailFailure: true } : {}
     if (tableFilters.searchText && tableFilters.searchText.length > 2) {
-      return $strrApi('/applications/search', {
+      return $strrApi<ApiApplicationsListResp>('/applications/search', {
         query: {
           limit: tableLimit.value,
           page: tablePage.value,
@@ -406,11 +421,12 @@ export const useExaminerStore = defineStore('strr/examiner-store', () => {
           recordNumber: tableFilters.registrationNumber,
           assignee: tableFilters.adjudicator,
           requirement: tableFilters.requirements,
-          localGov: tableFilters.localGov || undefined
+          localGov: tableFilters.localGov || undefined,
+          ...emailFailureFilter
         }
       })
     } else {
-      return $strrApi('/applications', {
+      return $strrApi<ApiApplicationsListResp>('/applications', {
         query: {
           limit: tableLimit.value,
           page: tablePage.value,
@@ -425,7 +441,8 @@ export const useExaminerStore = defineStore('strr/examiner-store', () => {
           requirement: tableFilters.requirements,
           localGov: tableFilters.localGov || undefined,
           includeDraftRegistration: false,
-          applicationsOnly
+          applicationsOnly,
+          ...emailFailureFilter
         }
       })
     }
@@ -436,7 +453,7 @@ export const useExaminerStore = defineStore('strr/examiner-store', () => {
     const mappedSubStatuses = mapRegistrationSubStatuses(tableFilters.subStatus ?? [])
     const queryParams = buildRegistrationQueryParams(registrationStatuses, mappedSubStatuses)
 
-    return $strrApi('/registrations/search', {
+    return $strrApi<ApiRegistrationListResp>('/registrations/search', {
       query: queryParams
     })
   }
@@ -846,11 +863,19 @@ export const useExaminerStore = defineStore('strr/examiner-store', () => {
     supportingDocument: ApiDocument,
     type: 'applications' | 'registrations'
   ) => {
-    const file = await getDocument(appRegNumber, supportingDocument.fileKey, type)
-    const blob = new Blob([file], { type: supportingDocument.fileType })
-    const url = URL.createObjectURL(blob)
-    window.open(url, '_blank')
-    URL.revokeObjectURL(url)
+    try {
+      const file = await getDocument(appRegNumber, supportingDocument.fileKey, type)
+      if (!file) {
+        throw new Error('Document content is empty or unavailable')
+      }
+      const blob = new Blob([file], { type: supportingDocument.fileType })
+      const url = URL.createObjectURL(blob)
+      window.open(url, '_blank')
+      URL.revokeObjectURL(url)
+    } catch (e) {
+      logFetchError(e, t('error.openDocument.description'))
+      strrModal.openErrorModal(t('error.openDocument.title'), t('error.openDocument.description'), false)
+    }
   }
 
   const resetFilters = () => {
@@ -868,7 +893,8 @@ export const useExaminerStore = defineStore('strr/examiner-store', () => {
         submissionDate: { start: null, end: null },
         lastModified: { start: null, end: null },
         localGov: '',
-        adjudicator: ''
+        adjudicator: '',
+        hasEmailFailure: false
       }
     )
     tablePage.value = 1
@@ -909,21 +935,23 @@ export const useExaminerStore = defineStore('strr/examiner-store', () => {
    * Patches registration data.
    *
    * @param {number} registrationId - The registration ID to update.
-   * @param {string} updatedEmail - The new primary contact email.
+   * @param {string} updatedEmail - The new contact email.
+   * @param {HostContactType} [contactType] - The contact type to update.
    * @returns {Promise<void>}
    */
   const patchRegistration = async (
     registrationId: number,
-    updatedEmail: string
+    updatedEmail: string,
+    contactType: HostContactType = registrationEmailContactType.value
   ): Promise<void> => {
     try {
       const resp = await $strrApi<HousRegistrationResponse>(`/registrations/${registrationId}`, {
         method: 'PATCH',
-        body: {
-          primaryContact: {
-            emailAddress: updatedEmail
-          }
-        }
+        body: buildHostContactEmailPatchPayload(
+          contactType,
+          updatedEmail,
+          activeReg.value as HostRegistrationResp | undefined
+        )
       })
       activeRecord.value = resp
       resetEditRegistrationEmail()
@@ -943,6 +971,8 @@ export const useExaminerStore = defineStore('strr/examiner-store', () => {
     activeHeader,
     hasRegistrationNumber,
     isHostApplication,
+    isStrataHotelApplication,
+    isNotesSupported,
     isAssignedToUser,
     sendNocSchema,
     emailContent,
@@ -968,6 +998,7 @@ export const useExaminerStore = defineStore('strr/examiner-store', () => {
     hasUnsavedRentalUnitChanges,
     isEditingRegistrationEmail,
     registrationEmailToEdit,
+    registrationEmailContactType,
     hasUnsavedRegistrationEmailChanges,
 
     applicationsOnlyStatuses,

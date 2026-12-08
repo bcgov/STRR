@@ -36,27 +36,39 @@
 # pylint: disable=R0917
 # pylint: disable=C0302
 # pylint: disable=R0904
+# pylint: disable=too-many-locals
 """Manages registration model interactions."""
+
+import base64
+import hashlib
+import hmac
 import json
 import logging
 import random
+import re
 import traceback
 from copy import deepcopy
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
+from time import perf_counter
+from typing import Any, Optional
 
+from dateutil import parser
 from dateutil.relativedelta import relativedelta
 from flask import current_app, render_template
+from sqlalchemy import and_, func, or_, select, union_all
+from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.attributes import flag_modified
 from weasyprint import HTML
 
 from strr_api.enums.enum import (
     ApplicationType,
+    OAuthScope,
     RegistrationNocStatus,
     RegistrationSortBy,
     RegistrationStatus,
     RegistrationType,
 )
-from strr_api.exceptions import JurisdictionUpdateException
+from strr_api.exceptions import JurisdictionUpdateException, ValidationException
 from strr_api.models import (
     Address,
     Certificate,
@@ -79,6 +91,7 @@ from strr_api.models import (
     StrataHotelRegistration,
     StrataHotelRepresentative,
     User,
+    db,
 )
 from strr_api.models.dataclass import RegistrationSearch
 from strr_api.requests import RegistrationRequest
@@ -107,6 +120,12 @@ REGISTRATION_STATES_STAFF_ASSIGNABLE = [
     RegistrationStatus.CANCELLED.value,
     RegistrationStatus.EXPIRED.value,
 ]
+
+REG_NUM_REGEX = re.compile(r"^[A-Z0-9-]{3,30}$", re.IGNORECASE)
+DEFAULT_PAGE_LIMIT = 100
+MAX_PAGE_LIMIT = 500
+CURSOR_VERSION = 1
+CURSOR_TTL_DAYS = 7
 
 
 class RegistrationService:
@@ -438,6 +457,8 @@ class RegistrationService:
         jurisdiction = None
         if registration_request.strRequirements and isinstance(registration_request.strRequirements, dict):
             jurisdiction = registration_request.strRequirements.get("organizationNm")
+        if not jurisdiction and getattr(registration_request.unitDetails, "jurisdiction", None):
+            jurisdiction = registration_request.unitDetails.jurisdiction
 
         rental_property = RentalProperty(
             address=Address(
@@ -453,11 +474,11 @@ class RegistrationService:
             nickname=registration_request.unitAddress.nickname,
             parcel_identifier=registration_request.unitDetails.parcelIdentifier,
             local_business_licence=registration_request.unitDetails.businessLicense,
-            local_business_licence_expiry_date=datetime.strptime(
-                registration_request.unitDetails.businessLicenseExpiryDate, "%Y-%m-%d"
-            ).date()
-            if registration_request.unitDetails.businessLicenseExpiryDate
-            else None,
+            local_business_licence_expiry_date=(
+                datetime.strptime(registration_request.unitDetails.businessLicenseExpiryDate, "%Y-%m-%d").date()
+                if registration_request.unitDetails.businessLicenseExpiryDate
+                else None
+            ),
             bl_exempt_reason=registration_request.unitDetails.blExemptReason,
             space_type=registration_request.unitDetails.rentalUnitSpaceType,
             host_residence=registration_request.unitDetails.hostResidence,
@@ -523,16 +544,18 @@ class RegistrationService:
                 date_of_birth=registration_request.secondaryContact.dateOfBirth,
                 social_insurance_number=registration_request.secondaryContact.socialInsuranceNumber,
                 business_number=registration_request.secondaryContact.businessNumber,
-                address=Address(
-                    country=registration_request.secondaryContact.mailingAddress.country,
-                    street_address=registration_request.secondaryContact.mailingAddress.address,
-                    street_address_additional=registration_request.secondaryContact.mailingAddress.addressLineTwo,
-                    city=registration_request.secondaryContact.mailingAddress.city,
-                    province=registration_request.secondaryContact.mailingAddress.province,
-                    postal_code=registration_request.secondaryContact.mailingAddress.postalCode,
-                )
-                if registration_request.secondaryContact.mailingAddress
-                else None,
+                address=(
+                    Address(
+                        country=registration_request.secondaryContact.mailingAddress.country,
+                        street_address=registration_request.secondaryContact.mailingAddress.address,
+                        street_address_additional=registration_request.secondaryContact.mailingAddress.addressLineTwo,
+                        city=registration_request.secondaryContact.mailingAddress.city,
+                        province=registration_request.secondaryContact.mailingAddress.province,
+                        postal_code=registration_request.secondaryContact.mailingAddress.postalCode,
+                    )
+                    if registration_request.secondaryContact.mailingAddress
+                    else None
+                ),
             )
             rental_property.contacts.append(secondary_property_contact)
 
@@ -603,41 +626,37 @@ class RegistrationService:
         sort_desc: bool = False,
         offset: int = 1,
         limit: int = 50,
+        has_email_failure: bool | None = None,
     ):
         """List registrations for current user in a paginated manner."""
         UserService.get_or_create_user_in_context()
         query = Registration.query
 
         if not UserService.is_strr_staff_or_system():
-            query = query.filter(Registration.sbc_account_id == account_id)
+            query = query.filter(Registration.sbc_account_id == (int(account_id) if account_id else None))
         if status:
             query = query.filter(Registration.status == status.upper())
         if registration_type:
             query = query.filter(Registration.registration_type == registration_type.upper())
+        query = Registration.apply_email_failure_filter(query, has_email_failure)
 
         sort_column_meta = {RegistrationSortBy.ID: Registration.id, RegistrationSortBy.STATUS: Registration.status}
         sort_column = sort_column_meta[sort_by.upper()] if sort_by else sort_column_meta[RegistrationSortBy.ID]
         query = query.order_by(sort_column.desc() if sort_desc else sort_column.asc())
+        query = Registration.apply_serialization_eager_loading(query)
         paginated_result = query.paginate(per_page=limit, page=offset)
+        # pylint: disable=import-outside-toplevel
+        from strr_api.models.application import Application
+        from strr_api.models.interactions import CustomerInteraction
 
-        search_results = []
-        noc_reg_dicts = []
-        all_file_keys = []
-        for registration in paginated_result.items:
-            reg_dict = RegistrationService.serialize(registration)
-            search_results.append(reg_dict)
-            if registration.noc_status:
-                noc_reg_dicts.append(reg_dict)
-                all_file_keys.extend(doc["fileKey"] for doc in reg_dict.get("documents", []) if doc.get("fileKey"))
-
-        timestamps = GCPStorageService.get_batch_registration_document_creation_times(all_file_keys)
-        for reg_dict in noc_reg_dicts:
-            RegistrationService._apply_document_timestamps(reg_dict, timestamps)
+        CustomerInteraction.populate_registration_email_failure_flags(
+            paginated_result.items, application_model=Application, known_filter=has_email_failure
+        )
 
         return {
             "page": offset,
             "limit": limit,
-            "registrations": search_results,
+            "registrations": RegistrationService.serialize_many(paginated_result.items),
             "total": paginated_result.total,
         }
 
@@ -670,7 +689,7 @@ class RegistrationService:
         UserService.get_or_create_user_in_context()
         query = Registration.query.filter_by(id=registration_id)
         if not UserService.is_strr_staff_or_system():
-            query = query.filter_by(sbc_account_id=account_id)
+            query = query.filter_by(sbc_account_id=int(account_id) if account_id else None)
         return query.one_or_none()
 
     @classmethod
@@ -737,9 +756,41 @@ class RegistrationService:
         return query.order_by(Certificate.issued_date.desc()).limit(1).one_or_none()
 
     @classmethod
-    def serialize(cls, registration: Registration) -> dict:
+    def serialize(cls, registration: Registration, applications: list | None = None) -> dict:
         """Returns registration JSON."""
-        return RegistrationSerializer.serialize(registration=registration)
+        return RegistrationSerializer.serialize(registration=registration, applications=applications)
+
+    @classmethod
+    def serialize_many(cls, registrations: list[Registration]) -> list[dict]:
+        """Serialize a page of registrations using a single batched applications query (no N+1)."""
+        # pylint: disable=import-outside-toplevel
+        from sqlalchemy.orm import joinedload
+
+        from strr_api.models.application import Application
+
+        if not registrations:
+            return []
+
+        batch_apps_start = perf_counter()
+        apps_by_reg_id: dict[int, list[Application]] = {}
+        prefetched_apps = (
+            Application.query.filter(Application.registration_id.in_([reg.id for reg in registrations]))
+            .options(joinedload(Application.reviewer), joinedload(Application.decider))
+            .all()
+        )
+        for application in prefetched_apps:
+            apps_by_reg_id.setdefault(application.registration_id, []).append(application)
+        batch_apps_ms = (perf_counter() - batch_apps_start) * 1000
+
+        serialize_start = perf_counter()
+        results = [cls.serialize(reg, applications=apps_by_reg_id.get(reg.id, [])) for reg in registrations]
+        logger.info(
+            "RegistrationService.serialize_many batch_apps=%.2fms serialize=%.2fms count=%d",
+            batch_apps_ms,
+            (perf_counter() - serialize_start) * 1000,
+            len(results),
+        )
+        return results
 
     @classmethod
     def enrich_document_added_on_from_gcp(cls, registration_dict: dict) -> None:
@@ -793,7 +844,7 @@ class RegistrationService:
 
         reviewer_id = reviewer.id if reviewer else None
         if status == RegistrationStatus.ACTIVE.value:
-            RegistrationService._update_conditions_of_registration(registration, json_input, reviewer_id)
+            RegistrationService.update_conditions_of_registration(registration, json_input, reviewer_id)
 
         if event_name:
             EventsService.save_event(
@@ -807,7 +858,8 @@ class RegistrationService:
         return registration
 
     @staticmethod
-    def _update_conditions_of_registration(registration: Registration, json_input: dict, reviewer_id=None) -> None:
+    def update_conditions_of_registration(registration: Registration, json_input: dict, reviewer_id=None) -> None:
+        """Create, update or delete a registration's conditions of approval from `json_input`, and record an event."""
         registration_conditions = registration.conditionsOfApproval
         if conditions_of_approval := json_input.get("conditionsOfApproval"):
             pre_defined_conditions = conditions_of_approval.get("predefinedConditions")
@@ -924,6 +976,7 @@ class RegistrationService:
                         registration.id,
                         exception.message,
                     )
+            RegistrationService._sync_unit_address_to_registration_json(registration)
             registration.save()
             event_details = previous_address_details
             if jurisdiction_update_warning:
@@ -941,58 +994,138 @@ class RegistrationService:
         return registration
 
     @staticmethod
+    def _sync_unit_address_to_registration_json(registration: Registration) -> None:
+        """Keep registration_json (and thus registration_tsv) in sync after unit address/jurisdiction updates."""
+        if not isinstance(registration.registration_json, dict) or not registration.rental_property:
+            return
+
+        reg_json = deepcopy(registration.registration_json)
+        unit_addr = RegistrationSerializer._serialize_unit_address(  # pylint: disable=protected-access
+            registration.rental_property
+        )
+        existing_addr = reg_json.get("unitAddress") if isinstance(reg_json.get("unitAddress"), dict) else {}
+        reg_json["unitAddress"] = {**existing_addr, **unit_addr}
+
+        jurisdiction = registration.rental_property.jurisdiction
+        if jurisdiction:
+            reg_json["jurisdiction"] = jurisdiction
+            if isinstance(reg_json.get("unitDetails"), dict):
+                reg_json["unitDetails"]["jurisdiction"] = jurisdiction
+
+        registration.registration_json = reg_json
+        flag_modified(registration, "registration_json")
+
+    PRIMARY_CONTACT_EMAIL_PATH = "primaryContact.emailAddress"
+    SECONDARY_CONTACT_EMAIL_PATH = "secondaryContact.emailAddress"
+    CONTACT_EMAIL_FIELD_PATHS = (
+        PRIMARY_CONTACT_EMAIL_PATH,
+        SECONDARY_CONTACT_EMAIL_PATH,
+        "propertyManager.contact.emailAddress",
+        "propertyManager.business.primaryContact.emailAddress",
+    )
+
+    @staticmethod
+    def _get_nested_dict_value(data: dict, path: str):
+        """Get a nested dictionary value using dot notation."""
+        if not data:
+            return None
+        value = data
+        for key in path.split("."):
+            if isinstance(value, dict) and key in value:
+                value = value[key]
+            else:
+                return None
+        return value
+
+    @staticmethod
+    def _set_nested_dict_value(data: dict, path: str, new_value):
+        """Set a nested dictionary value using dot notation, creating intermediate dicts as needed."""
+        keys = path.split(".")
+        curr = data
+        for key in keys[:-1]:
+            if key not in curr or not isinstance(curr[key], dict):
+                curr[key] = {}
+            curr = curr[key]
+        curr[keys[-1]] = new_value
+
+    @staticmethod
+    def _resolve_contact_for_email_path(registration: Registration, field_path: str) -> Contact | None:
+        """Resolve the underlying Contact DB record corresponding to a registration email path."""
+        rental_property = registration.rental_property
+        if not rental_property:
+            return None
+
+        if field_path in (
+            RegistrationService.PRIMARY_CONTACT_EMAIL_PATH,
+            RegistrationService.SECONDARY_CONTACT_EMAIL_PATH,
+        ):
+            is_primary = field_path == RegistrationService.PRIMARY_CONTACT_EMAIL_PATH
+            return next(
+                (pc.contact for pc in rental_property.contacts if pc.is_primary is is_primary and pc.contact),
+                None,
+            )
+
+        if field_path in (
+            "propertyManager.contact.emailAddress",
+            "propertyManager.business.primaryContact.emailAddress",
+        ):
+            return rental_property.property_manager.primary_contact if rental_property.property_manager else None
+
+        return None
+
+    @staticmethod
+    def _sync_contact_email_to_db(registration: Registration, field_path: str, new_email: str):
+        """Sync updated email address to the underlying Contact DB record when present."""
+        if contact := RegistrationService._resolve_contact_for_email_path(registration, field_path):
+            contact.email = new_email
+
+    @staticmethod
     def update_registration(registration: Registration, update_data: dict, user: User) -> Registration:
         """
         Updates registration details and creates an event with change tracking.
 
-        Supports updating primaryContact.emailAddress.
+        Supports updating primaryContact.emailAddress, secondaryContact.emailAddress,
+        propertyManager.contact.emailAddress, and propertyManager.business.primaryContact.emailAddress.
         """
         registration_json = deepcopy(registration.registration_json) if registration.registration_json else {}
-        new_email = update_data.get("primaryContact", {}).get("emailAddress")
 
-        if new_email is None:
-            return registration
-
-        # Use serializer as source of truth for current value because registration_json can be partial overrides.
+        # Use serializer as source of truth for current values because registration_json can be partial overrides.
+        serialized_reg = None
         try:
-            from strr_api.responses import RegistrationSerializer
-
-            real_old_value = (
-                RegistrationSerializer.serialize(registration).get("primaryContact", {}).get("emailAddress")
-            )
+            serialized_reg = RegistrationSerializer.serialize(registration)
         except Exception:
-            real_old_value = registration_json.get("primaryContact", {}).get("emailAddress")
+            serialized_reg = None
 
-        if real_old_value == new_email:
+        source_data = serialized_reg if serialized_reg is not None else registration_json
+        changes = []
+        for field_path in RegistrationService.CONTACT_EMAIL_FIELD_PATHS:
+            new_email = RegistrationService._get_nested_dict_value(update_data, field_path)
+            if new_email is None:
+                continue
+
+            real_old_value = RegistrationService._get_nested_dict_value(source_data, field_path)
+            if real_old_value == new_email:
+                continue
+
+            RegistrationService._set_nested_dict_value(registration_json, field_path, new_email)
+            RegistrationService._sync_contact_email_to_db(registration, field_path, new_email)
+            changes.append(
+                {
+                    "field": field_path,
+                    "oldValue": real_old_value,
+                    "newValue": new_email,
+                }
+            )
+
+        if not changes:
             return registration
 
-        if "primaryContact" not in registration_json or not isinstance(registration_json["primaryContact"], dict):
-            registration_json["primaryContact"] = {}
-
-        registration_json["primaryContact"]["emailAddress"] = new_email
         registration.registration_json = registration_json
         registration.updated_date = datetime.now()
         flag_modified(registration, "registration_json")
-
-        # Sync primaryContact.emailAddress change to the Contact DB record.
-        if registration.rental_property:
-            primary_contacts = [pc for pc in registration.rental_property.contacts if pc.is_primary]
-            if primary_contacts:
-                primary_contacts[0].contact.email = new_email
-
         registration.save()
 
-        event_details = json.dumps(
-            {
-                "changes": [
-                    {
-                        "field": "primaryContact.emailAddress",
-                        "oldValue": real_old_value,
-                        "newValue": new_email,
-                    }
-                ]
-            }
-        )
+        event_details = json.dumps({"changes": changes})
 
         EventsService.save_event(
             event_type=Events.EventType.REGISTRATION,
@@ -1116,7 +1249,7 @@ class RegistrationService:
         document.path = file_key
         document.document_type = document_type
         document.registration_id = registration.id
-        document.added_on = date.today()
+        document.added_on = datetime.now(timezone.utc)
 
         registration_documents.append(document)
         registration.documents = registration_documents
@@ -1190,22 +1323,25 @@ class RegistrationService:
     @staticmethod
     def search_registrations(filter_criteria: RegistrationSearch) -> dict:
         """List all registrations matching the search criteria."""
-        paginated_result = Registration.search_registrations(filter_criteria)
-        search_results = []
-        noc_reg_dicts = []
-        all_file_keys = []
-        for item in paginated_result.items:
-            reg_dict = RegistrationService.serialize(item)
-            search_results.append(reg_dict)
-            if item.noc_status:
-                noc_reg_dicts.append(reg_dict)
-                for doc in reg_dict.get("documents", []):
-                    if fk := doc.get("fileKey"):
-                        all_file_keys.append(fk)
+        # pylint: disable=import-outside-toplevel
+        from strr_api.models.application import Application
+        from strr_api.models.interactions import CustomerInteraction
 
-        timestamps = GCPStorageService.get_batch_registration_document_creation_times(all_file_keys)
-        for reg_dict in noc_reg_dicts:
-            RegistrationService._apply_document_timestamps(reg_dict, timestamps)
+        total_start = perf_counter()
+        paginated_result = Registration.search_registrations(filter_criteria)
+
+        CustomerInteraction.populate_registration_email_failure_flags(
+            paginated_result.items,
+            application_model=Application,
+            known_filter=filter_criteria.has_email_failure,
+        )
+        search_results = RegistrationService.serialize_many(paginated_result.items)
+        logger.info(
+            "RegistrationService.search_registrations total=%.2fms count=%d total_records=%d",
+            (perf_counter() - total_start) * 1000,
+            len(search_results),
+            paginated_result.total,
+        )
 
         return {
             "page": filter_criteria.page,
@@ -1213,3 +1349,304 @@ class RegistrationService:
             "registrations": search_results,
             "total": paginated_result.total,
         }
+
+    @classmethod
+    def execute_query(
+        cls,
+        payload: dict[str, Any],
+        can_export: bool = False,
+        can_read_pii: bool = False,
+        can_read: bool = True,
+    ) -> dict[str, Any]:
+        """Execute registration query request."""
+        registration_numbers = payload.get("registrationNumbers")
+        updated_since_raw = payload.get("updatedSince")
+        cursor_raw = payload.get("cursor")
+        limit = payload.get("limit") if payload.get("limit") is not None else DEFAULT_PAGE_LIMIT
+
+        if not isinstance(limit, int) or limit < 1 or limit > MAX_PAGE_LIMIT:
+            raise ValidationException(f"Page limit must be an integer between 1 and {MAX_PAGE_LIMIT}.")
+
+        updated_since = cls._parse_timestamp(updated_since_raw) if updated_since_raw else None
+        scope_hash = cls.compute_scope_hash(updated_since, registration_numbers)
+        cursor_position = cls.decode_and_validate_cursor(cursor_raw, scope_hash) if cursor_raw else None
+
+        if registration_numbers is not None:
+            if not can_read:
+                raise ValidationException(
+                    f"Targeted registration lookup requires '{OAuthScope.REGISTRATIONS_READ.value}' capability."
+                )
+            return cls._execute_targeted_lookup(
+                numbers=registration_numbers,
+                cursor=cursor_position,
+                limit=limit,
+                scope_hash=scope_hash,
+                include_pii=can_read_pii,
+            )
+
+        if not can_export:
+            raise ValidationException(
+                f"Full synchronization feed requires '{OAuthScope.REGISTRATIONS_EXPORT.value}' capability. "
+                "Provide 'registrationNumbers' for targeted lookup."
+            )
+
+        return cls._execute_cdc_query(
+            updated_since=updated_since,
+            cursor_position=cursor_position,
+            limit=limit,
+            scope_hash=scope_hash,
+            include_pii=can_read_pii,
+        )
+
+    @classmethod
+    def _validate_and_partition_reg_numbers(cls, numbers: list[str]) -> tuple[list[str], list[dict[str, str]]]:
+        """Deduplicate and validate registration numbers into valid list and invalid errors."""
+        seen: set[str] = set()
+        valid_nums: list[str] = []
+        errors: list[dict[str, str]] = []
+
+        for n in numbers:
+            if not isinstance(n, str):
+                continue
+            cleaned = n.strip()
+            if not cleaned or cleaned in seen:
+                continue
+            seen.add(cleaned)
+            if REG_NUM_REGEX.match(cleaned):
+                valid_nums.append(cleaned)
+            else:
+                errors.append({"registrationNumber": cleaned, "code": "INVALID_REGISTRATION_NUMBER"})
+
+        return valid_nums, errors
+
+    @classmethod
+    def _execute_targeted_lookup(
+        cls,
+        numbers: list[str],
+        cursor: Optional[dict[str, Any]],
+        limit: int,
+        scope_hash: str,
+        include_pii: bool,
+    ) -> dict[str, Any]:
+        """Execute targeted lookup for specific registration numbers."""
+        if not numbers:
+            return {"items": [], "errors": [], "nextCursor": None}
+        if len(numbers) > MAX_PAGE_LIMIT:
+            raise ValidationException(f"Maximum allowed registrationNumbers per request is {MAX_PAGE_LIMIT}.")
+
+        valid_nums, errors = cls._validate_and_partition_reg_numbers(numbers)
+        offset = cursor.get("offset", 0) if cursor else 0
+        page_nums = valid_nums[offset : offset + limit]
+
+        reg_map = {}
+        if page_nums:
+            regs = cls._build_eager_loaded_query().filter(Registration.registration_number.in_(page_nums)).all()
+            reg_map = {r.registration_number: r for r in regs}
+
+        items: list[dict[str, Any]] = []
+        for n in page_nums:
+            if n in reg_map:
+                items.append(RegistrationSerializer.serialize_for_query(reg_map[n], include_pii=include_pii))
+            else:
+                errors.append({"registrationNumber": n, "code": "NOT_FOUND"})
+
+        next_cursor = (
+            cls.generate_cursor({"offset": offset + limit}, scope_hash) if offset + limit < len(valid_nums) else None
+        )
+        res: dict[str, Any] = {"items": items, "nextCursor": next_cursor}
+        if errors:
+            res["errors"] = errors
+        return res
+
+    @classmethod
+    def _parse_cdc_cursor(cls, cursor_position: Optional[dict[str, Any]]) -> tuple[Optional[datetime], Any]:
+        """Extract (changed_timestamp, registration_id) from a decoded CDC cursor payload."""
+        if not cursor_position:
+            return None, None
+        c_str = cursor_position.get("changed")
+        return (cls._parse_timestamp(c_str) if c_str else None), cursor_position.get("registrationId")
+
+    @classmethod
+    def _execute_cdc_query(
+        cls,
+        updated_since: Optional[datetime],
+        cursor_position: Optional[dict[str, Any]],
+        limit: int,
+        scope_hash: str,
+        include_pii: bool,
+    ) -> dict[str, Any]:
+        """Execute CDC synchronization query ordered by (changed ASC, registration_id ASC)."""
+        cursor_changed, cursor_reg_id = cls._parse_cdc_cursor(cursor_position)
+        min_changed = cursor_changed if (cursor_changed and cursor_reg_id) else updated_since
+        union_sub = cls._build_cdc_changes_subquery(min_changed=min_changed)
+        agg_sub = (
+            select(union_sub.c.registration_id, func.max(union_sub.c.changed).label("max_changed"))
+            .group_by(union_sub.c.registration_id)
+            .subquery("agg_changes")
+        )
+
+        query = select(agg_sub.c.registration_id, agg_sub.c.max_changed)
+        if cursor_changed and cursor_reg_id:
+            query = query.filter(
+                or_(
+                    agg_sub.c.max_changed > cursor_changed,
+                    and_(agg_sub.c.max_changed == cursor_changed, agg_sub.c.registration_id > cursor_reg_id),
+                )
+            )
+        elif updated_since:
+            query = query.filter(agg_sub.c.max_changed >= updated_since)
+
+        results = db.session.execute(
+            query.order_by(agg_sub.c.max_changed.asc(), agg_sub.c.registration_id.asc()).limit(limit + 1)
+        ).fetchall()
+
+        has_more = len(results) > limit
+        page = results[:limit]
+        reg_ids = [r[0] for r in page]
+
+        items = []
+        if reg_ids:
+            models = cls._build_eager_loaded_query().filter(Registration.id.in_(reg_ids)).all()
+            m_map = {m.id: m for m in models}
+            items = [
+                RegistrationSerializer.serialize_for_query(m_map[r_id], include_pii=include_pii)
+                for r_id in reg_ids
+                if r_id in m_map
+            ]
+
+        next_cursor = None
+        if has_more and page:
+            last_id, last_dt = page[-1][0], page[-1][1]
+            iso = last_dt.isoformat() if hasattr(last_dt, "isoformat") else str(last_dt)
+            if not iso.endswith("Z") and "+" not in iso:
+                iso = f"{iso}Z"
+            next_cursor = cls.generate_cursor({"changed": iso, "registrationId": last_id}, scope_hash)
+
+        return {"items": items, "nextCursor": next_cursor}
+
+    @classmethod
+    def _build_cdc_changes_subquery(cls, min_changed: Optional[datetime] = None):
+        """Construct unified changes subquery from registrations and historical tables."""
+        reg_stmt = select(Registration.id.label("registration_id"), Registration.updated_date.label("changed"))
+        if min_changed is not None:
+            reg_stmt = reg_stmt.where(Registration.updated_date >= min_changed)
+        subqueries = [reg_stmt]
+        meta = db.metadata.tables
+        history_tables = (
+            ("registrations_history", "id"),
+            ("rental_properties_history", "registration_id"),
+            ("platform_registration_history", "registration_id"),
+            ("strata_hotel_registration_history", "registration_id"),
+        )
+        for tbl_name, col_name in history_tables:
+            if tbl_name in meta:
+                t = meta[tbl_name]
+                col = getattr(t.c, col_name)
+                filters = [col.isnot(None), t.c.changed.isnot(None)]
+                if min_changed is not None:
+                    filters.append(t.c.changed >= min_changed)
+                subqueries.append(select(col.label("registration_id"), t.c.changed.label("changed")).filter(*filters))
+        return union_all(*subqueries).subquery("changes")
+
+    @classmethod
+    def _build_eager_loaded_query(cls):
+        """Build Registration query with optimized eager loading to avoid N+1 queries."""
+        rp = selectinload(Registration.rental_property)
+        pm = rp.selectinload(RentalProperty.property_manager)
+        plat = selectinload(Registration.platform_registration).selectinload(PlatformRegistration.platform)
+        sh = selectinload(Registration.strata_hotel_registration).selectinload(StrataHotelRegistration.strata_hotel)
+
+        return Registration.query.options(
+            rp.selectinload(RentalProperty.contacts)
+            .selectinload(PropertyContact.contact)
+            .selectinload(Contact.address),
+            rp.selectinload(RentalProperty.address),
+            pm.selectinload(PropertyManager.primary_contact).selectinload(Contact.address),
+            pm.selectinload(PropertyManager.business_mailing_address),
+            plat.selectinload(Platform.mailingAddress),
+            plat.selectinload(Platform.registered_office_attorney_mailing_address),
+            plat.selectinload(Platform.representatives).selectinload(PlatformRepresentative.contact),
+            plat.selectinload(Platform.brands),
+            sh.selectinload(StrataHotel.mailingAddress),
+            sh.selectinload(StrataHotel.location),
+            sh.selectinload(StrataHotel.registered_office_attorney_mailing_address),
+            sh.selectinload(StrataHotel.representatives).selectinload(StrataHotelRepresentative.contact),
+            sh.selectinload(StrataHotel.buildings).selectinload(StrataHotelBuilding.address),
+        )
+
+    @classmethod
+    def compute_scope_hash(
+        cls,
+        updated_since: Optional[datetime],
+        registration_numbers: Optional[list[str]],
+    ) -> str:
+        """Compute 16-character SHA-256 hash of normalized query parameters."""
+        ts = updated_since.isoformat() if updated_since else ""
+        nums = ",".join(sorted(registration_numbers)) if registration_numbers else ""
+        return hashlib.sha256(f"ts={ts}|nums={nums}".encode("utf-8")).hexdigest()[:16]
+
+    @classmethod
+    def generate_cursor(cls, position: dict[str, Any], scope_hash: str) -> str:
+        """Generate HMAC-signed, Base64URL-encoded cursor token."""
+        exp = datetime.now(timezone.utc) + timedelta(days=CURSOR_TTL_DAYS)
+        payload = {
+            "version": CURSOR_VERSION,
+            "position": position,
+            "scopeHash": scope_hash,
+            "expiresAt": exp.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        b64_payload = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+        return f"{b64_payload}.{cls._sign_cursor_payload(b64_payload)}"
+
+    @classmethod
+    def decode_and_validate_cursor(cls, cursor_str: str, expected_scope_hash: str) -> dict[str, Any]:
+        """Validate HMAC signature, expiration, and scopeHash, returning cursor position."""
+        if not cursor_str or cursor_str.count(".") != 1:
+            raise ValidationException("Invalid cursor format.")
+
+        b64_payload, b64_sig = cursor_str.split(".")
+        if not hmac.compare_digest(b64_sig, cls._sign_cursor_payload(b64_payload)):
+            raise ValidationException("Invalid cursor signature or tampered token.")
+
+        try:
+            padded = b64_payload + "=" * (-len(b64_payload) % 4)
+            data = json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
+        except Exception as e:
+            raise ValidationException(f"Failed to decode cursor payload: {e}") from e
+
+        if data.get("version") != CURSOR_VERSION:
+            raise ValidationException(f"Unsupported cursor version: {data.get('version')}.")
+
+        if exp_str := data.get("expiresAt"):
+            try:
+                if datetime.now(timezone.utc) > cls._parse_timestamp(exp_str):
+                    raise ValidationException("Cursor has expired. Please re-run your query.")
+            except ValidationException:
+                raise
+            except Exception as e:
+                raise ValidationException("Invalid cursor expiry timestamp.") from e
+
+        if data.get("scopeHash") != expected_scope_hash:
+            raise ValidationException("Cursor filter scope does not match current request parameters.")
+
+        pos = data.get("position")
+        if not isinstance(pos, dict):
+            raise ValidationException("Invalid cursor position payload.")
+        return pos
+
+    @staticmethod
+    def _parse_timestamp(ts_str: str) -> datetime:
+        """Parse ISO timestamp ensuring UTC timezone."""
+        try:
+            dt = parser.isoparse(ts_str)
+            return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
+        except Exception as e:
+            raise ValidationException(f"Invalid timestamp format: {e}") from e
+
+    @staticmethod
+    def _sign_cursor_payload(b64_payload: str) -> str:
+        """Compute URL-safe Base64 HMAC-SHA256 signature for cursor payload."""
+        secret = current_app.config.get("SECRET_KEY", "default-strr-export-signing-secret").encode("utf-8")
+        sig = hmac.new(secret, b64_payload.encode("ascii"), hashlib.sha256).digest()
+        return base64.urlsafe_b64encode(sig).decode("ascii").rstrip("=")

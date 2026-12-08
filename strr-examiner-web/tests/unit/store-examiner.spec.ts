@@ -7,6 +7,8 @@ import {
   mockHostApplicationWithReviewer,
   mockHostApplicationWithoutReviewer,
   mockHostRegistration,
+  mockStrataApplication,
+  mockPlatformRegistration,
   MOCK_UNIT_ADDRESS,
   mockSnapshots
 } from '../mocks/mockedData'
@@ -208,6 +210,28 @@ describe('Store - Examiner', () => {
     expect(store.isAssignedToUser).toBe(false)
   })
 
+  it('should correctly determine isHostApplication, isStrataHotelApplication, and isNotesSupported', async () => {
+    const store = useExaminerStore()
+
+    store.activeRecord = mockHostApplication
+    await nextTick()
+    expect(store.isHostApplication).toBe(true)
+    expect(store.isStrataHotelApplication).toBe(false)
+    expect(store.isNotesSupported).toBe(true)
+
+    store.activeRecord = mockStrataApplication
+    await nextTick()
+    expect(store.isHostApplication).toBe(false)
+    expect(store.isStrataHotelApplication).toBe(true)
+    expect(store.isNotesSupported).toBe(true)
+
+    store.activeRecord = mockPlatformRegistration
+    await nextTick()
+    expect(store.isHostApplication).toBe(false)
+    expect(store.isStrataHotelApplication).toBe(false)
+    expect(store.isNotesSupported).toBe(false)
+  })
+
   it('should clear all table filters and reset to defaults', () => {
     const store = useExaminerStore()
 
@@ -233,7 +257,8 @@ describe('Store - Examiner', () => {
       submissionDate: { start: null, end: null },
       lastModified: { start: null, end: null },
       localGov: '',
-      adjudicator: ''
+      adjudicator: '',
+      hasEmailFailure: false
     })
   })
 
@@ -371,6 +396,26 @@ describe('Store - Examiner', () => {
     }))
   })
 
+  it('should include hasEmailFailure=true when email failure filter is enabled', async () => {
+    const store = useExaminerStore()
+    store.tableFilters.hasEmailFailure = true
+
+    await store.fetchApplications()
+    expect(mockStrrApi).toHaveBeenCalledWith('/applications', expect.objectContaining({
+      query: expect.objectContaining({
+        hasEmailFailure: true
+      })
+    }))
+
+    mockStrrApi.mockClear()
+    await store.fetchRegistrations()
+    expect(mockStrrApi).toHaveBeenCalledWith('/registrations/search', expect.objectContaining({
+      query: expect.objectContaining({
+        hasEmailFailure: true
+      })
+    }))
+  })
+
   it('should call correct endpoint, set activeRecord, and return response on getApplicationById', async () => {
     const store = useExaminerStore()
     mockStrrApi.mockResolvedValueOnce(mockHostApplication)
@@ -445,6 +490,104 @@ describe('Store - Examiner', () => {
       expect(store.isEditingRegistrationEmail).toBe(false)
       expect(store.registrationEmailToEdit).toBe('')
       expect(store.hasUnsavedRegistrationEmailChanges).toBe(false)
+    }
+  )
+
+  it(
+    'should call registration PATCH endpoint with secondaryContact and propertyManager payloads',
+    async () => {
+      const store = useExaminerStore()
+      const regWithContacts = {
+        ...mockHostRegistration,
+        secondaryContact: {
+          ...mockHostRegistration.primaryContact,
+          emailAddress: 'cohost@example.com'
+        },
+        propertyManager: {
+          propertyManagerType: OwnerType.INDIVIDUAL,
+          contact: {
+            firstName: 'Sam',
+            lastName: 'Manager',
+            emailAddress: 'pm-ind@example.com',
+            phoneNumber: '6041112222',
+            mailingAddress: mockHostRegistration.primaryContact.mailingAddress
+          }
+        }
+      } as any
+
+      store.activeRecord = regWithContacts
+      store.startEditRegistrationEmail('secondaryContact')
+      expect(store.registrationEmailContactType).toBe('secondaryContact')
+      expect(store.registrationEmailToEdit).toBe('cohost@example.com')
+
+      mockStrrApi.mockResolvedValueOnce(regWithContacts)
+      await store.patchRegistration(99, 'updated-cohost@example.com')
+      expect(mockStrrApi).toHaveBeenCalledWith('/registrations/99',
+        expect.objectContaining({
+          method: 'PATCH',
+          body: {
+            secondaryContact: {
+              emailAddress: 'updated-cohost@example.com'
+            }
+          }
+        }))
+
+      // Individual property manager
+      mockStrrApi.mockClear()
+      store.startEditRegistrationEmail('propertyManager')
+      expect(store.registrationEmailContactType).toBe('propertyManager')
+      expect(store.registrationEmailToEdit).toBe('pm-ind@example.com')
+
+      mockStrrApi.mockResolvedValueOnce(regWithContacts)
+      await store.patchRegistration(99, 'updated-pm-ind@example.com')
+      expect(mockStrrApi).toHaveBeenCalledWith('/registrations/99',
+        expect.objectContaining({
+          method: 'PATCH',
+          body: {
+            propertyManager: {
+              contact: {
+                emailAddress: 'updated-pm-ind@example.com'
+              }
+            }
+          }
+        }))
+
+      // Business property manager
+      mockStrrApi.mockClear()
+      store.activeRecord = {
+        ...regWithContacts,
+        propertyManager: {
+          propertyManagerType: OwnerType.BUSINESS,
+          business: {
+            legalName: 'PM Corp',
+            mailingAddress: mockHostRegistration.primaryContact.mailingAddress,
+            primaryContact: {
+              firstName: 'Biz',
+              lastName: 'Manager',
+              emailAddress: 'pm-biz@example.com',
+              phoneNumber: '6043334444'
+            }
+          }
+        }
+      } as any
+      store.startEditRegistrationEmail('propertyManager')
+      expect(store.registrationEmailToEdit).toBe('pm-biz@example.com')
+
+      mockStrrApi.mockResolvedValueOnce(store.activeRecord)
+      await store.patchRegistration(99, 'updated-pm-biz@example.com')
+      expect(mockStrrApi).toHaveBeenCalledWith('/registrations/99',
+        expect.objectContaining({
+          method: 'PATCH',
+          body: {
+            propertyManager: {
+              business: {
+                primaryContact: {
+                  emailAddress: 'updated-pm-biz@example.com'
+                }
+              }
+            }
+          }
+        }))
     }
   )
 

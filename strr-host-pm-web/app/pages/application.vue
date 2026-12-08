@@ -38,7 +38,8 @@ const {
   initAlternatePaymentMethod,
   removeFee,
   setPlaceholderFilingTypeCode,
-  setPlaceholderServiceFee
+  setPlaceholderServiceFee,
+  setPlaceholderGst
 } = useConnectFeeStore()
 
 setPlaceholderFilingTypeCode(StrrFeeCode.STR_HOST_1)
@@ -79,8 +80,9 @@ onMounted(async () => {
   hostFee2.value = { ...fee2 }
   hostFee3.value = { ...fee3 }
   hostFee4.value = { ...fee1 } // TODO: expecting new fee code for this (hostFee4 - shared accommodation)
-  if (hostFee1.value) {
-    setPlaceholderServiceFee(hostFee1.value.serviceFees)
+  if (fee1) {
+    setPlaceholderServiceFee(fee1.serviceFees)
+    setPlaceholderGst(fee1.tax?.gst ?? 0)
   }
 
   setBreadcrumbs([
@@ -318,6 +320,7 @@ function updateButtonControl () {
 }
 
 async function handleStepperNewStep () {
+  updateApplicationFee()
   // Ensure button control reflects the latest active step model/index after step transition.
   await nextTick()
   updateButtonControl()
@@ -363,10 +366,11 @@ watch(() => unitDetails.value.hostType, async (newVal) => {
   }
 })
 
-// watch the Stepper to calculate application fees on Review and Confirm step only
-watch(activeStepIndex, (val) => {
+// calculate application fees on Review and Confirm step only
+// called on the stepper's newStep event, after it has re-validated the previous steps
+const updateApplicationFee = () => {
   const { propertyType, rentalUnitSetupOption } = unitDetails.value
-  const isReviewStep = val === 3 // get fees when on Review step only
+  const isReviewStep = activeStepIndex.value === 3 // get fees when on Review step only
   const hasValidSteps = steps.value.slice(0, 3).every(step => step.isValid) // biz requirement: steps 1-3 must be valid
 
   if (propertyType && rentalUnitSetupOption && isReviewStep && hasValidSteps) {
@@ -375,7 +379,7 @@ watch(activeStepIndex, (val) => {
   } else {
     resetFees()
   }
-})
+}
 
 // page stuff
 useHead({

@@ -133,10 +133,14 @@ def test_create_app_and_shellcontext(mocker):
 
 
 def test_process_single_registration_skips_when_enrich_unchanged(mocker):
-    registration = MagicMock(id=1, registration_type="HOST", registration_json={"a": 1})
+    registration = MagicMock(
+        id=1,
+        registration_type="HOST",
+        registration_json={"registrationType": "HOST", "a": 1},
+    )
     mocker.patch(
         "backfiller.job.RegistrationService._enrich_registration_json",
-        return_value={"a": 1},
+        return_value={"registrationType": "HOST", "a": 1},
     )
     stats = _stats()
     _process_single_registration(registration, MagicMock(), stats)
@@ -150,10 +154,14 @@ def test_process_single_registration_skips_when_enrich_unchanged(mocker):
 
 
 def test_process_single_registration_updates_when_enrich_changes(mocker):
-    registration = MagicMock(id=2, registration_type="HOST", registration_json={"a": 1})
+    registration = MagicMock(
+        id=2,
+        registration_type="HOST",
+        registration_json={"registrationType": "HOST", "a": 1},
+    )
     mocker.patch(
         "backfiller.job.RegistrationService._enrich_registration_json",
-        return_value={"a": 1, "jurisdiction": "BC"},
+        return_value={"registrationType": "HOST", "a": 1, "jurisdiction": "BC"},
     )
     stats = _stats()
     _process_single_registration(registration, MagicMock(), stats)
@@ -167,6 +175,30 @@ def test_process_single_registration_skips_when_reconstruct_fails(mocker):
     stats = _stats()
     _process_single_registration(registration, MagicMock(), stats)
     assert stats["total_skipped"] == 1
+
+
+def test_process_single_registration_reconstructs_partial_json(mocker):
+    registration = MagicMock(
+        id=5,
+        registration_type="HOST",
+        registration_json={"primaryContact": {"emailAddress": "new@example.com"}},
+    )
+    mocker.patch(
+        "backfiller.job._get_json_from_application",
+        return_value={
+            "registrationType": "HOST",
+            "primaryContact": {"emailAddress": "old@example.com"},
+        },
+    )
+    mocker.patch(
+        "backfiller.job.RegistrationService._enrich_registration_json",
+        side_effect=lambda payload, reg: dict(payload),
+    )
+    stats = _stats()
+    _process_single_registration(registration, MagicMock(), stats)
+    assert stats["total_updated"] == 1
+    assert registration.registration_json["registrationType"] == "HOST"
+    registration.save.assert_called_once()
 
 
 def test_process_single_registration_logs_error_on_exception(mocker):
@@ -355,6 +387,41 @@ def test_run_executes_registration_backfill_when_config_enabled(mocker):
     mock_backfill.assert_called_once_with(mock_app, batch_size=25)
 
 
+def test_run_executes_interaction_recipients_backfill_when_config_enabled(mocker):
+    from backfiller.job import backfill_interaction_recipients, run
+
+    mock_app = MagicMock()
+    mock_app.config.get.side_effect = lambda key, default=None: {
+        "BACKFILL_INTERACTION_RECIPIENTS": True,
+        "BACKFILL_INTERACTION_RECIPIENTS_BATCH_SIZE": 500,
+    }.get(key, default)
+    _mock_run_context(mock_app)
+    mocker.patch("backfiller.job.create_app", return_value=mock_app)
+    mock_backfill = mocker.patch("backfiller.job.backfill_interaction_recipients")
+    run()
+    mock_backfill.assert_called_once_with(mock_app, batch_size=500)
+
+
+def test_backfill_interaction_recipients_delegates_to_service(mocker):
+    from backfiller.job import backfill_interaction_recipients
+
+    mock_app = MagicMock()
+    mock_service = mocker.patch(
+        "strr_api.services.interaction.InteractionService.backfill_interaction_recipients",
+        create=True,
+    )
+    mock_service.return_value = {
+        "total_processed": 100,
+        "total_recipients_created": 150,
+        "total_skipped": 10,
+        "total_errors": 0,
+    }
+
+    backfill_interaction_recipients(mock_app, batch_size=200)
+    mock_service.assert_called_once_with(batch_size=200)
+    mock_app.logger.info.assert_called()
+
+
 def test_run_skips_backfill_when_disabled(mocker):
     mock_app = MagicMock()
     mock_app.config.get.return_value = False
@@ -363,3 +430,90 @@ def test_run_skips_backfill_when_disabled(mocker):
     mock_backfill = mocker.patch("backfiller.job.backfill_registration_search")
     run()
     mock_backfill.assert_not_called()
+
+
+def test_backfill_document_added_on_updates_batches(mocker):
+    from datetime import datetime, timezone
+
+    from backfiller.job import backfill_document_added_on
+
+    app = MagicMock()
+    ts1 = datetime(2025, 6, 1, 14, 22, 10, tzinfo=timezone.utc)
+    ts2 = datetime(2025, 6, 2, 9, 15, 0, tzinfo=timezone.utc)
+
+    mocker.patch(
+        "backfiller.job.GCPStorageService.list_registration_document_creation_times",
+        return_value={"key-1": ts1, "key-2": ts2},
+        create=True,
+    )
+    doc_model = MagicMock()
+    doc_model.id.__gt__ = MagicMock(return_value=MagicMock())
+    doc_model.path.isnot.return_value = MagicMock()
+    doc_model.added_on.is_.return_value = MagicMock()
+    doc_model.added_on.isnot.return_value = MagicMock()
+    mocker.patch("backfiller.job.Document", doc_model)
+    mocker.patch("backfiller.job.case", return_value=MagicMock())
+    mocker.patch("backfiller.job.extract", return_value=MagicMock())
+    mocker.patch("backfiller.job.func", MagicMock())
+    mocker.patch("backfiller.job.or_", return_value=MagicMock())
+
+    mock_db = mocker.patch("backfiller.job.db")
+    mock_query = mock_db.session.query.return_value
+    mock_query.filter.return_value.order_by.return_value.limit.return_value.all.side_effect = [
+        [(1, "key-1"), (2, "key-2")],
+        [(3, "key-missing")],
+        [],
+    ]
+    mock_query.one.return_value = MagicMock(
+        total_docs=3, null_added_on=1, remaining_on_hour=0
+    )
+
+    updated = backfill_document_added_on(app, batch_size=2)
+
+    assert updated == 2
+    mock_db.session.bulk_update_mappings.assert_called_once_with(
+        doc_model,
+        [{"id": 1, "added_on": ts1}, {"id": 2, "added_on": ts2}],
+    )
+    mock_db.session.commit.assert_called_once()
+    app.logger.info.assert_any_call(
+        "Post-backfill verification: total_docs=%d precise_timestamps=%d "
+        "null_added_on=%d remaining_on_hour=%d",
+        3,
+        2,
+        1,
+        0,
+    )
+    app.logger.warning.assert_called_once()
+
+
+def test_backfill_document_added_on_handles_exception(mocker):
+    from backfiller.job import backfill_document_added_on
+
+    app = MagicMock()
+    mocker.patch("backfiller.job.db")
+    mocker.patch(
+        "backfiller.job.GCPStorageService.list_registration_document_creation_times",
+        side_effect=RuntimeError("gcs error"),
+        create=True,
+    )
+
+    updated = backfill_document_added_on(app, batch_size=10)
+
+    assert updated == 0
+    app.logger.exception.assert_called_once()
+
+
+def test_run_executes_document_added_on_backfill_when_config_enabled(mocker):
+    mock_app = MagicMock()
+    mock_app.config.get.side_effect = lambda key, default=None: {
+        "BACKFILL_DOCUMENT_ADDED_ON": True,
+        "BACKFILL_DOCUMENT_ADDED_ON_BATCH_SIZE": 50,
+    }.get(key, default)
+    _mock_run_context(mock_app)
+    mocker.patch("backfiller.job.create_app", return_value=mock_app)
+    mock_backfill = mocker.patch("backfiller.job.backfill_document_added_on")
+
+    run()
+
+    mock_backfill.assert_called_once_with(mock_app, batch_size=50)

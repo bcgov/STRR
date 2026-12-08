@@ -29,8 +29,8 @@
 # CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
-""" Data Class
-"""
+"""Data Class"""
+
 from dataclasses import dataclass
 from typing import List
 
@@ -55,6 +55,7 @@ class ApplicationSearch:
     applications_only: bool = False
     account_id: int | None = None
     local_gov: str | None = None
+    has_email_failure: bool | None = None
 
 
 @dataclass
@@ -78,3 +79,4 @@ class RegistrationSearch:
     is_set_aside: bool | None = None
     local_gov: str | None = None
     review_renew: bool | None = None
+    has_email_failure: bool | None = None

@@ -1,6 +1,8 @@
 import pytest
 from testcontainers.redis import RedisContainer
 
+REDIS_IMAGE = "redis:7-alpine"
+
 
 @pytest.fixture(scope="session")
 def redis_container(request):
@@ -17,7 +19,7 @@ def redis_container(request):
     if not needed_by_test:
         return None
 
-    with RedisContainer(image="redis:7-alpine") as container:
+    with RedisContainer(image=REDIS_IMAGE) as container:
         yield container
 
 

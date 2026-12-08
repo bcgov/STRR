@@ -51,7 +51,8 @@ mockNuxtImport('useConnectFeeStore', () => () => ({
   addReplaceFee: vi.fn(),
   removeFee: vi.fn(),
   setPlaceholderFilingTypeCode: vi.fn(),
-  setPlaceholderServiceFee: vi.fn()
+  setPlaceholderServiceFee: vi.fn(),
+  setPlaceholderGst: vi.fn()
 }))
 
 const mountApplication = async () => {

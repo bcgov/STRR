@@ -83,7 +83,8 @@ from strr_api.services.registration_service import (
     REGISTRATION_STATES_STAFF_ACTION,
     REGISTRATION_STATES_STAFF_ASSIGNABLE,
 )
-from strr_api.validators.DocumentUploadValidator import validate_document_upload
+from strr_api.utils.user_context import UserContext
+from strr_api.validators.DocumentUploadValidator import limit_document_upload_size, validate_document_upload
 
 logger = logging.getLogger("api")
 bp = Blueprint("registrations", __name__)
@@ -95,6 +96,12 @@ DAYS_BEFORE_EXPIRY_BY_TYPE = {
     RegistrationType.PLATFORM.value: 40,
 }
 VALID_REGISTRATION_SORT_FIELDS = ["id", "registration_number", "start_date", "expiry_date", "status"]
+
+
+def _parse_optional_bool_arg(param_name: str):
+    """Parse an optional boolean query parameter ('true'/'false') or return None when omitted/empty."""
+    raw_val = request.args.get(param_name, None)
+    return raw_val.lower() == "true" if raw_val is not None and raw_val != "" else None
 
 
 @bp.route("", methods=("GET",))
@@ -147,16 +154,24 @@ def get_registrations():
     sort_desc: bool = request.args.get("sort_desc", "false").lower() == "true"
     offset: int = int(request.args.get("offset", 1))
     limit: int = int(request.args.get("limit", 50))
+    has_email_failure = _parse_optional_bool_arg("hasEmailFailure")
 
     return (
         RegistrationService.list_registrations(
-            account_id, status, registration_type, sort_by, sort_desc, offset, limit
+            account_id,
+            status,
+            registration_type,
+            sort_by,
+            sort_desc,
+            offset,
+            limit,
+            has_email_failure=has_email_failure,
         ),
         HTTPStatus.OK,
     )
 
 
-@bp.route("/<registration_id>", methods=("GET",))
+@bp.route("/<int:registration_id>", methods=("GET",))
 @swag_from({"security": [{"Bearer": []}]})
 @cross_origin(origin="*")
 @jwt.requires_auth
@@ -195,7 +210,7 @@ def get_registration(registration_id):
         return exception_response(auth_exception)
 
 
-@bp.route("/<registration_id>/snapshots/<snapshot_id>", methods=("GET",))
+@bp.route("/<int:registration_id>/snapshots/<int:snapshot_id>", methods=("GET",))
 @swag_from({"security": [{"Bearer": []}]})
 @cross_origin(origin="*")
 @jwt.requires_auth
@@ -271,7 +286,7 @@ def validate_registration(registration_number):
         return error_response(ErrorMessage.PROCESSING_ERROR.value, HTTPStatus.INTERNAL_SERVER_ERROR)
 
 
-@bp.route("/<registration_id>/documents/<file_key>", methods=("GET",))
+@bp.route("/<int:registration_id>/documents/<file_key>", methods=("GET",))
 @swag_from({"security": [{"Bearer": []}]})
 @cross_origin(origin="*")
 @jwt.requires_auth
@@ -306,8 +321,9 @@ def get_registration_file_by_id(registration_id, file_key):
     """
 
     try:
-        # only allow upload for registrations that belong to the user
-        registration = RegistrationService.get_registration(g.jwt_oidc_token_info, registration_id)
+        # only allow download for registrations that belong to the user
+        account_id = request.headers.get("Account-Id")
+        registration = RegistrationService.get_registration(account_id, registration_id)
         if not registration:
             raise AuthException()
 
@@ -324,10 +340,11 @@ def get_registration_file_by_id(registration_id, file_key):
         return exception_response(external_exception)
 
 
-@bp.route("/<registration_id>/documents", methods=("POST",))
+@bp.route("/<int:registration_id>/documents", methods=("POST",))
 @swag_from({"security": [{"Bearer": []}]})
 @cross_origin(origin="*")
 @jwt.requires_auth
+@limit_document_upload_size
 def upload_registration_document(registration_id):
     """
     Upload a document for a registration.
@@ -429,16 +446,16 @@ def upload_registration_document(registration_id):
         logging.error("Traceback: %s", traceback.format_exc())
         return error_response(message=ErrorMessage.PROCESSING_ERROR.value, http_status=HTTPStatus.INTERNAL_SERVER_ERROR)
     except ValidationException as validation_exception:
-        logger.error("ValidationException in upload_registration_document: %s", repr(validation_exception))
-        logging.error("Traceback: %s", traceback.format_exc())
-        return error_response(message=ErrorMessage.PROCESSING_ERROR.value, http_status=HTTPStatus.INTERNAL_SERVER_ERROR)
+        logger.warning("ValidationException in upload_registration_document: %s", repr(validation_exception))
+        logger.warning("Traceback: %s", traceback.format_exc())
+        return exception_response(validation_exception)
     except ExternalServiceException as service_exception:
         logger.error("ExternalServiceException in upload_registration_document: %s", repr(service_exception))
         logging.error("Traceback: %s", traceback.format_exc())
         return error_response(message=ErrorMessage.PROCESSING_ERROR.value, http_status=HTTPStatus.INTERNAL_SERVER_ERROR)
 
 
-@bp.route("/<registration_id>/events", methods=("GET",))
+@bp.route("/<int:registration_id>/events", methods=("GET",))
 @swag_from({"security": [{"Bearer": []}]})
 @cross_origin(origin="*")
 @jwt.requires_auth
@@ -488,7 +505,7 @@ def get_registration_events(registration_id):
         return exception_response(auth_exception)
 
 
-@bp.route("/<registration_id>/notes", methods=("GET",))
+@bp.route("/<int:registration_id>/notes", methods=("GET",))
 @swag_from({"security": [{"Bearer": []}]})
 @cross_origin(origin="*")
 @jwt.requires_auth
@@ -536,7 +553,7 @@ def get_registration_notes(registration_id):
         return error_response(message=ErrorMessage.PROCESSING_ERROR.value, http_status=HTTPStatus.INTERNAL_SERVER_ERROR)
 
 
-@bp.route("/<registration_id>/notes", methods=("POST",))
+@bp.route("/<int:registration_id>/notes", methods=("POST",))
 @swag_from({"security": [{"Bearer": []}]})
 @cross_origin(origin="*")
 @jwt.requires_auth
@@ -604,7 +621,7 @@ def create_registration_note(registration_id):
         return error_response(message=ErrorMessage.PROCESSING_ERROR.value, http_status=HTTPStatus.INTERNAL_SERVER_ERROR)
 
 
-@bp.route("/<registration_id>/status", methods=("PUT",))
+@bp.route("/<int:registration_id>/status", methods=("PUT",))
 @swag_from({"security": [{"Bearer": []}]})
 @cross_origin(origin="*")
 @jwt.requires_auth
@@ -657,7 +674,7 @@ def update_registration_status(registration_id):
         return error_response(message=ErrorMessage.PROCESSING_ERROR.value, http_status=HTTPStatus.INTERNAL_SERVER_ERROR)
 
 
-@bp.route("/<registration_id>/todos", methods=("GET",))
+@bp.route("/<int:registration_id>/todos", methods=("GET",))
 @swag_from({"security": [{"Bearer": []}]})
 @cross_origin(origin="*")
 @jwt.requires_auth
@@ -758,13 +775,15 @@ def get_todos(registration_id):
                         todos.append({"task": {"type": "REGISTRATION_RENEWAL"}})
 
         return {"todos": todos}, HTTPStatus.OK
+    except AuthException as auth_exception:
+        return exception_response(auth_exception)
     except Exception as exception:
         logger.error(exception)
         logging.error("Traceback: %s", traceback.format_exc())
         return error_response(message=ErrorMessage.PROCESSING_ERROR.value, http_status=HTTPStatus.INTERNAL_SERVER_ERROR)
 
 
-@bp.route("/<registration_id>/str-address", methods=("PATCH",))
+@bp.route("/<int:registration_id>/str-address", methods=("PATCH",))
 @swag_from({"security": [{"Bearer": []}]})
 @cross_origin(origin="*")
 @jwt.requires_auth
@@ -801,7 +820,7 @@ def update_registration_unit_address(registration_id):
         return error_response(message=ErrorMessage.PROCESSING_ERROR.value, http_status=HTTPStatus.INTERNAL_SERVER_ERROR)
 
 
-@bp.route("/<registration_id>", methods=("PATCH",))
+@bp.route("/<int:registration_id>", methods=("PATCH",))
 @swag_from({"security": [{"Bearer": []}]})
 @cross_origin(origin="*")
 @jwt.requires_auth
@@ -882,7 +901,7 @@ def update_registration(registration_id):
 #             BytesIO(certificate.certificate),
 #             as_attachment=True,
 #             download_name="Host Registration Certificate.pdf",
-#             mimetype="application/pdf",
+#             mimetype=ContentType.PDF.value,
 #         )
 #     except AuthException as auth_exception:
 #         return exception_response(auth_exception)
@@ -934,7 +953,7 @@ def update_expiry_date_for_registration(registration_number):
         return error_response(message=ErrorMessage.PROCESSING_ERROR.value, http_status=HTTPStatus.INTERNAL_SERVER_ERROR)
 
 
-@bp.route("/<registration_id>/decision/set-aside", methods=("POST",))
+@bp.route("/<int:registration_id>/decision/set-aside", methods=("POST",))
 @swag_from({"security": [{"Bearer": []}]})
 @cross_origin(origin="*")
 @jwt.requires_auth
@@ -978,7 +997,7 @@ def set_aside_decision(registration_id):
         return error_response(message=ErrorMessage.PROCESSING_ERROR.value, http_status=HTTPStatus.INTERNAL_SERVER_ERROR)
 
 
-@bp.route("/<registration_id>/notice-of-consideration", methods=("POST",))
+@bp.route("/<int:registration_id>/notice-of-consideration", methods=("POST",))
 @swag_from({"security": [{"Bearer": []}]})
 @cross_origin(origin="*")
 @jwt.requires_auth
@@ -1037,7 +1056,7 @@ def send_notice_of_consideration(registration_id):
         return error_response(message=ErrorMessage.PROCESSING_ERROR.value, http_status=HTTPStatus.INTERNAL_SERVER_ERROR)
 
 
-@bp.route("/<registration_id>/assign", methods=("PUT",))
+@bp.route("/<int:registration_id>/assign", methods=("PUT",))
 @swag_from({"security": [{"Bearer": []}]})
 @cross_origin(origin="*")
 @jwt.requires_auth
@@ -1085,7 +1104,7 @@ def assign_registration(registration_id):
         return error_response(message=ErrorMessage.PROCESSING_ERROR.value, http_status=HTTPStatus.INTERNAL_SERVER_ERROR)
 
 
-@bp.route("/<registration_id>/unassign", methods=("PUT",))
+@bp.route("/<int:registration_id>/unassign", methods=("PUT",))
 @swag_from({"security": [{"Bearer": []}]})
 @cross_origin(origin="*")
 @jwt.requires_auth
@@ -1260,6 +1279,7 @@ def search_registrations():
         local_gov = request.args.get("localGov", None) or None
         review_renew_param = request.args.get("reviewRenew", None)
         review_renew = review_renew_param.lower() == "true" if review_renew_param else None
+        has_email_failure = _parse_optional_bool_arg("hasEmailFailure")
         if sort_by not in VALID_REGISTRATION_SORT_FIELDS:
             sort_by = "id"
         if sort_order not in ["asc", "desc"]:
@@ -1284,6 +1304,7 @@ def search_registrations():
             is_set_aside=is_set_aside,
             local_gov=local_gov,
             review_renew=review_renew,
+            has_email_failure=has_email_failure,
         )
 
         registration_list = RegistrationService.search_registrations(filter_criteria=filter_criteria)
@@ -1366,6 +1387,7 @@ def user_search_registrations():
         registration_types = request.args.getlist("registrationType")
         sort_by = request.args.get("sortBy", "id")
         sort_order = request.args.get("sortOrder", "desc")
+        has_email_failure = _parse_optional_bool_arg("hasEmailFailure")
         if sort_by not in VALID_REGISTRATION_SORT_FIELDS:
             sort_by = "id"
         if sort_order not in ["asc", "desc"]:
@@ -1383,9 +1405,91 @@ def user_search_registrations():
             sort_by=sort_by,
             sort_order=sort_order,
             account_id=int(account_id),
+            has_email_failure=has_email_failure,
         )
 
         registration_list = RegistrationService.search_registrations(filter_criteria=filter_criteria)
         return jsonify(registration_list), HTTPStatus.OK
     except ExternalServiceException as external_exception:
         return exception_response(external_exception)
+
+
+@bp.route("/:query", methods=("POST", "QUERY"))
+@bp.route("/query", methods=("POST", "QUERY"))
+@cross_origin(origin="*")
+@jwt.requires_auth
+def query_registrations():
+    """
+    Query registration snapshots.
+    Supports incremental CDC synchronization for authorized callers (registration.export capability),
+    and targeted batch lookups with capability-based PII masking (registration.pii capability).
+    ---
+    tags:
+      - registrations
+    parameters:
+      - in: body
+        name: body
+        schema:
+          type: object
+    responses:
+      200:
+        description: List of registration snapshots with nextCursor.
+      400:
+        description: Invalid request parameters or cursor token.
+      401:
+        description: Authentication required.
+      403:
+        description: Full CDC export forbidden without registration.export capability.
+    """
+    try:
+        UserService.get_or_create_user_by_jwt(g.jwt_oidc_token_info)
+
+        request_json = request.get_json(silent=True) or {}
+
+        # Validate against JSON schema
+        valid, schema_errors = validate(request_json, "registration_query")
+        if not valid:
+            return error_response(
+                http_status=HTTPStatus.BAD_REQUEST,
+                message="Invalid request payload structure.",
+                errors=schema_errors,
+            )
+
+        user_context = UserContext()
+        can_export = user_context.can_export_registrations()
+        can_read_pii = user_context.can_read_registration_pii()
+        can_read = user_context.can_read_registrations()
+
+        # If targeted lookup requested but caller lacks read permission
+        if "registrationNumbers" in request_json and not can_read:
+            return error_response(
+                http_status=HTTPStatus.FORBIDDEN,
+                message="Targeted registration lookup requires 'strr.registrations:read' capability.",
+            )
+
+        # If not authorized for global export and registrationNumbers not provided, reject broad sync
+        if not can_export and "registrationNumbers" not in request_json:
+            return error_response(
+                http_status=HTTPStatus.FORBIDDEN,
+                message="Full synchronization feed requires 'strr.registrations:export' capability. "
+                "Provide 'registrationNumbers' for targeted lookup.",
+            )
+
+        response_data = RegistrationService.execute_query(
+            payload=request_json,
+            can_export=can_export,
+            can_read_pii=can_read_pii,
+            can_read=can_read,
+        )
+
+        return jsonify(response_data), HTTPStatus.OK
+
+    except ValidationException as ve:
+        logger.warning("Registration query validation error: %s", ve)
+        return error_response(
+            http_status=HTTPStatus.BAD_REQUEST,
+            message=str(ve),
+        )
+    except Exception as e:
+        logger.exception("Unhandled error in registration query: %s", e)
+        return exception_response(e)

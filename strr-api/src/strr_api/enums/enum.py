@@ -31,9 +31,12 @@ class ContentType(Enum):
     JSON = "application/json"
     FORM_URL_ENCODED = "application/x-www-form-urlencoded"
     PDF = "application/pdf"
+    JPEG = "image/jpeg"
 
 
 class ChannelType(BaseEnum):
+    """Channels through which a customer interaction is delivered."""
+
     EMAIL = auto()
     SMS = auto()
     PHONE = auto()
@@ -41,6 +44,8 @@ class ChannelType(BaseEnum):
 
 
 class InteractionStatus(BaseEnum):
+    """Lifecycle status of a customer interaction."""
+
     QUEUED = auto()
     SENT = auto()
     DELIVERED = auto()
@@ -88,6 +93,14 @@ class Role(Enum):
     STRR_AUTOMATION_TESTER = "strr_automation_tester"
     STRR_CANCEL_REGISTRATION = "strr_cancel_registration"
     STRR_TESTER = "strr_tester"
+
+
+class OAuthScope(str, Enum):
+    """OAuth 2.0 Scopes for M2M API authorization."""
+
+    REGISTRATIONS_READ = "strr.registrations:read"
+    REGISTRATIONS_EXPORT = "strr.registrations:export"
+    REGISTRATIONS_PII_READ = "strr.registrations.pii:read"
 
 
 class RegistrationStatus(Enum):
@@ -238,3 +251,33 @@ class StrrRequirement(BaseEnum):
     PLATFORM_MEDIUM = "PLATFORM_MEDIUM"
     STRATA_PR = "STRATA_PR"
     STRATA_NO_PR = "STRATA_NO_PR"
+
+
+class DeliveryStatus(BaseEnum):
+    """Canonical email delivery status for interaction recipients."""
+
+    PENDING = "PENDING"
+    QUEUED = "QUEUED"
+    SENDING = "SENDING"
+    DELIVERED = "DELIVERED"
+    TEMPORARY_FAILURE = "TEMPORARY_FAILURE"
+    PERMANENT_FAILURE = "PERMANENT_FAILURE"
+    TECHNICAL_FAILURE = "TECHNICAL_FAILURE"
+    BLOCKED = "BLOCKED"
+
+
+class RecipientRole(BaseEnum):
+    """Role classification for an interaction recipient."""
+
+    HOST = "HOST"
+    PROPERTY_MANAGER = "PROPERTY_MANAGER"
+    REGISTRY_COPY = "REGISTRY_COPY"
+
+
+class FailureType(BaseEnum):
+    """Canonical classification for email delivery failures."""
+
+    PERMANENT_BOUNCE = "PERMANENT_BOUNCE"
+    MAILBOX_FULL = "MAILBOX_FULL"
+    GATEWAY_ERROR = "GATEWAY_ERROR"
+    SUPPRESSION_LIST = "SUPPRESSION_LIST"
