@@ -9,14 +9,16 @@ it was skipped and changes nothing. Production is recognised by the Cloud SQL in
 connects to, in CLOUDSQL_INSTANCE_CONNECTION_NAME (IAM connector) or DATABASE_UNIX_SOCKET (older setup).
 
 A renewal is only deleted if its id and application number both match a listed renewal, and it is still an unpaid
-renewal (PAYMENT_DUE, invoice CREATED), it was submitted before its registration's renewal window opened, and it
-hasn't changed since the export. A renewal has changed if it was saved again (application_date) or a row referencing
-it was added (an event, examiner note, interaction, LTSA record, notice of consideration or auto-approval record):
-edits such as an examiner's unit address change or a document upload don't touch application_date, but each one adds
-an event. The window check doesn't depend on when the migration runs, so a renewal whose window has opened since the
-export is still deleted. Any listed renewal that doesn't qualify, for example because it was paid in the meantime, is
-kept, and its id and status are printed for follow-up. Deleting interactions also deletes their recipients
-(ON DELETE CASCADE).
+renewal (PAYMENT_DUE, invoice CREATED or DELETED), it was submitted before its registration's renewal window opened, and
+it hasn't changed since the export. DELETED is the invoice's status once it's cancelled in the pay system: STRR records
+it only if something reads the invoice again, for example the host opening the renewal, which refreshes its payment
+details. That refresh doesn't change application_date or add an event, so it doesn't count as a change. A renewal has
+changed if it was saved again (application_date) or a row referencing it was added (an event, examiner note,
+interaction, LTSA record, notice of consideration or auto-approval record): edits such as an examiner's unit address
+change or a document upload don't touch application_date, but each one adds an event. The window check doesn't depend on
+when the migration runs, so a renewal whose window has opened since the export is still deleted. Any listed renewal that
+doesn't qualify, for example because it was paid in the meantime, is kept, and its id and status are printed for
+follow-up. Deleting interactions also deletes their recipients (ON DELETE CASCADE).
 
 The listed renewals are locked (FOR UPDATE) when they're checked, so a payment can't be recorded between the check
 and the delete: the pay listener waits for the migration to finish, and then finds the renewal deleted.
@@ -109,7 +111,7 @@ LISTED = """
 SELECT a.id, a.application_number, a.status, a.payment_status_code,
        a.type = 'renewal'
        AND a.status = 'PAYMENT_DUE'
-       AND a.payment_status_code = 'CREATED'
+       AND a.payment_status_code IN ('CREATED', 'DELETED')
        AND a.application_date < (
            ((r.expiry_date AT TIME ZONE 'UTC' AT TIME ZONE 'America/Vancouver')::date
             - CASE WHEN r.registration_type = 'STRATA_HOTEL' THEN 60 ELSE 40 END
