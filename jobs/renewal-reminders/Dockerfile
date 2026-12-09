@@ -65,7 +65,8 @@ RUN apt-get update && apt-get upgrade -y \
 WORKDIR /code
 
 RUN groupadd -g "${GID}" -r web \
-    && useradd -d '/code' -g web -l -r -u "${UID}" web
+    && useradd -d '/code' -g web -l -r -u "${UID}" web \
+    && chown web:web /code
 
 COPY --from=builder_base --chown=web:web /code/.venv /code/.venv
 COPY --chown=web:web . /code
