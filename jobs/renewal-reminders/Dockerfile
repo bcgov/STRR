@@ -28,8 +28,8 @@ SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
 # git is needed for the git-sourced deps (strr-api, sbc-connect-common)
 RUN apt-get update && apt-get upgrade -y \
     && apt-get install --no-install-recommends -y \
-       curl \
        build-essential \
+       curl \
        git \
        libpq-dev \
     && curl -sSL https://install.python-poetry.org | python3 - --version ${POETRY_VERSION} \
@@ -39,8 +39,10 @@ WORKDIR /code
 
 COPY ./poetry.lock ./pyproject.toml /code/
 
+# some deps are git or sdist only (strr-api, flasgger...), so they have to build from source.
+# everything is pinned in poetry.lock
 RUN --mount=type=cache,target="$POETRY_CACHE_DIR" \
-    poetry install --only main --no-root --no-interaction --no-ansi
+    poetry install --only main --no-root --no-interaction --no-ansi # NOSONAR
 
 # --- Final Runner Stage ---
 FROM python:3.14-slim-bookworm AS runner
@@ -55,11 +57,11 @@ ENV PYTHONUNBUFFERED=1 \
 # runtime libs for psycopg2 and weasyprint (pulled in through strr-api)
 RUN apt-get update && apt-get upgrade -y \
     && apt-get install --no-install-recommends -y \
-       libpq5 \
-       libpango-1.0-0 \
-       libpangoft2-1.0-0 \
        libcairo2 \
        libgdk-pixbuf-2.0-0 \
+       libpango-1.0-0 \
+       libpangoft2-1.0-0 \
+       libpq5 \
     && apt-get clean -y && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /code
