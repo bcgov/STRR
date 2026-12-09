@@ -498,7 +498,8 @@ export default {
     },
     brand: {
       name: 'Please enter a brand name',
-      site: 'Please enter a valid full url for this brand (i.e. https://www.bcregistry.gov.bc.ca)'
+      site: 'Please enter a valid full url for this brand (i.e. https://www.bcregistry.gov.bc.ca)',
+      siteMaxLen: 'Website URL cannot exceed 2048 characters'
     },
     business: {
       bn15: 'Please enter a valid 15-character business number (e.g., 123456789BC0001)',

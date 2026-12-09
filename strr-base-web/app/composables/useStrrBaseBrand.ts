@@ -7,7 +7,7 @@ export const useStrrBaseBrand = () => {
 
   const getBrandSchema = () => z.object({
     name: getRequiredNonEmptyString(t('validation.brand.name')),
-    website: getRequiredUrl(t('validation.brand.site'))
+    website: getRequiredUrl(t('validation.brand.site'), t('validation.brand.siteMaxLen'))
   })
 
   const addNewEmptyBrand = (details: Ref<{ brands: StrrBrand[] }>) => {
