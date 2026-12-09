@@ -64,4 +64,11 @@ describe('StrataDetails form component', () => {
     expect(newBuildingFields).toContain('country')
     expect(newBuildingFields).toContain('region')
   })
+
+  it('sets maxlength=2048 on strata brand website input', async () => {
+    const wrapper = await mountComponent()
+    const siteInput = wrapper.find('#strata-brand-site')
+    expect(siteInput.exists()).toBe(true)
+    expect(siteInput.attributes('maxlength')).toBe('2048')
+  })
 })
