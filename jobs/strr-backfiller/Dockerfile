@@ -33,7 +33,6 @@ RUN apt-get update && apt-get upgrade -y \
        build-essential \
        curl \
        git \
-       libpq-dev \
     && apt-get clean -y && rm -rf /var/lib/apt/lists/*
 
 RUN curl -sSL https://install.python-poetry.org | python3 - --version ${POETRY_VERSION} # NOSONAR
@@ -55,20 +54,19 @@ RUN poetry install --only main --no-interaction --no-ansi # NOSONAR
 FROM python:3.12-slim-bookworm AS runner
 
 ENV PYTHONUNBUFFERED=1 \
+    PYTHONFAULTHANDLER=1 \
+    PYTHONHASHSEED=random \
     PYTHONDONTWRITEBYTECODE=1 \
     PORT=8080 \
     PATH="/code/.venv/bin:$PATH" \
     UID=1000 \
     GID=1000
 
-# runtime libs for psycopg2 and weasyprint
+# runtime libs for weasyprint
 RUN apt-get update && apt-get upgrade -y \
     && apt-get install --no-install-recommends -y \
-       libcairo2 \
-       libgdk-pixbuf-2.0-0 \
        libpango-1.0-0 \
        libpangoft2-1.0-0 \
-       libpq5 \
     && apt-get clean -y && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /code

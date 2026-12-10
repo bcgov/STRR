@@ -53,6 +53,8 @@ RUN poetry install --only main --no-interaction --no-ansi # NOSONAR
 FROM python:3.14-slim-bookworm AS runner
 
 ENV PYTHONUNBUFFERED=1 \
+    PYTHONFAULTHANDLER=1 \
+    PYTHONHASHSEED=random \
     PYTHONDONTWRITEBYTECODE=1 \
     PORT=8080 \
     PATH="/code/.venv/bin:$PATH" \
@@ -62,8 +64,6 @@ ENV PYTHONUNBUFFERED=1 \
 # runtime libs for psycopg2 and weasyprint
 RUN apt-get update && apt-get upgrade -y \
     && apt-get install --no-install-recommends -y \
-       libcairo2 \
-       libgdk-pixbuf-2.0-0 \
        libpango-1.0-0 \
        libpangoft2-1.0-0 \
        libpq5 \

@@ -20,7 +20,7 @@ ENV PYTHONFAULTHANDLER=1 \
     PIP_ROOT_USER_ACTION=ignore \
     POETRY_VERSION=1.8.2 \
     POETRY_NO_INTERACTION=1 \
-    POETRY_INSTALLER_PARALLEL=false \
+    POETRY_INSTALLER_MAX_WORKERS=1 \
     POETRY_VIRTUALENVS_IN_PROJECT=true \
     POETRY_CACHE_DIR='/var/cache/pypoetry' \
     POETRY_HOME='/usr/local'
@@ -55,6 +55,8 @@ RUN poetry install --only main --no-interaction --no-ansi # NOSONAR
 FROM python:3.12-slim-bookworm AS runner
 
 ENV PYTHONUNBUFFERED=1 \
+    PYTHONFAULTHANDLER=1 \
+    PYTHONHASHSEED=random \
     PYTHONDONTWRITEBYTECODE=1 \
     PORT=8080 \
     PATH="/code/.venv/bin:$PATH" \
