@@ -79,11 +79,6 @@ Copy everything below the line. Replace each `{…}` and delete any application 
   - **{Title}:** {What this change fixes or enables.} ({ticket links})
 - **{Group title}:** {Service} (`v{version}`), {Service} (`v{version}`) {shared change, such as patched Python dependencies}. ({ticket links})
 
-## Tickets Included
-
-- [REGBACKLOG-{id}](https://hous-hpb.atlassian.net/browse/REGBACKLOG-{id}): {Jira ticket title, in plain language} (PR [#{pr}](https://github.com/bcgov/STRR/pull/{pr}), PR [#{pr}](https://github.com/bcgov/STRR/pull/{pr}))
-- [REGBACKLOG-{id}](https://hous-hpb.atlassian.net/browse/REGBACKLOG-{id}): {Jira ticket title, in plain language} (no PR)
-
 ## Services to Deploy
 
 _Delete each line whose component has no changes since the last release._
@@ -105,6 +100,11 @@ _Delete each line whose component has no changes since the last release._
 - **Registration Expiry Job:** `v{version}`
 - **Renewal Reminders Job:** `v{version}`
 - **Backfiller Job:** `v{version}`
+
+## Tickets Included
+
+- [REGBACKLOG-{id}](https://hous-hpb.atlassian.net/browse/REGBACKLOG-{id}): {Jira ticket title, in plain language} (PR [#{pr}](https://github.com/bcgov/STRR/pull/{pr}), PR [#{pr}](https://github.com/bcgov/STRR/pull/{pr}))
+- [REGBACKLOG-{id}](https://hous-hpb.atlassian.net/browse/REGBACKLOG-{id}): {Jira ticket title, in plain language} (no PR)
 
 ## Pull Requests Included
 
@@ -186,15 +186,15 @@ Flag any ticket that isn't yet at Ready for Prod or later, so the developer runn
 3. Write the description from the ticket's summary and the PR description. Say who benefits and what they can now do, or what no longer goes wrong.
 4. Combine changes with no ticket that only bump dependencies or pins into one security-and-dependency item for that application.
 
-### 5. Build the Tickets Included list
+### 5. Build the Services to Deploy list
+
+Fill in the version on `main` for every component that has commits since `PREV`, and delete the lines for components with none. The list follows the order of the table above: the API and UIs, then the queue services, then the jobs.
+
+### 6. Build the Tickets Included list
 
 List every ticket, one per line, newest first. Each line starts with the ticket number and its Jira title, reworded into plain language where it needs it. It ends with the ticket's PRs in parentheses, across all components. A ticket that shipped without a PR of its own ends with "(no PR)".
 
 Include the tickets left out of the Summary, such as CI, test or docs work, so the developer can close them with the release.
-
-### 6. Build the Services to Deploy list
-
-Fill in the version on `main` for every component that has commits since `PREV`, and delete the lines for components with none. The list follows the order of the table above: the API and UIs, then the queue services, then the jobs.
 
 ### 7. Build the Pull Requests Included list
 
