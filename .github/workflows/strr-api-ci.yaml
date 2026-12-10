@@ -14,7 +14,7 @@ defaults:
 
 jobs:
   strr-api-ci:
-    uses: bcgov/bcregistry-sre/.github/workflows/backend-ci.yaml@e174092b408449f6bcb8a4d756c295cd72786faf # main
+    uses: bcgov/bcregistry-sre/.github/workflows/backend-ci.yaml@5f9ccf3602c5835ba56d26b804cd1a65f46c857d # main
     with:
       app_name: "strr-api"
       working_directory: "./strr-api"
