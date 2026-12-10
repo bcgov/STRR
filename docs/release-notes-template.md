@@ -25,8 +25,10 @@ Copy everything below the line. Replace each `{…}` and delete any application 
 
 ## Release Information
 
+- **Jira Release Ticket:** [REGBACKLOG-{id}](https://hous-hpb.atlassian.net/browse/REGBACKLOG-{id}) _(filled in by the author)_
 - **Release Branch:** `release/v{X.Y.Z}`
 - **GitHub Release:** [v{X.Y.Z} Release](https://github.com/bcgov/STRR/releases/tag/v{X.Y.Z})
+- **Previous Tag:** [`{PREV}`](https://github.com/bcgov/STRR/releases/tag/{PREV})
 
 ## Summary of Changes by Application
 
@@ -97,7 +99,7 @@ _Delete each line whose component has no changes since the last release._
 
 ## How to build each section
 
-Run these from a clone that has the `bcgov` remote for bcgov/STRR. `PREV` is the last production release tag.
+Run these from a clone that has the `bcgov` remote for bcgov/STRR. `PREV` is the last production release tag, which is also the Previous Tag under Release Information. The author fills in the Jira Release Ticket.
 
 ```bash
 PREV=v2.5.8
