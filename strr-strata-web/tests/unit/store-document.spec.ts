@@ -115,6 +115,9 @@ describe('Document Store', () => {
     expect(store.storedDocuments[0]!.id).toBe(mockStoredDocument.id)
     // only the failed PUT, no DELETE /documents/{fileKey}
     expect(mockStrrApi).toHaveBeenCalledTimes(1)
-    expect(mockStrrApi).toHaveBeenCalledWith('/applications/APP-123/documents', expect.objectContaining({ method: 'PUT' }))
+    expect(mockStrrApi).toHaveBeenCalledWith(
+      '/applications/APP-123/documents',
+      expect.objectContaining({ method: 'PUT' })
+    )
   })
 })

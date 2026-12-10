@@ -9,7 +9,12 @@ const {
   title,
   subtitles
 } = storeToRefs(useConnectDetailsHeaderStore())
-const { downloadApplicationReceipt, loadStrata, loadStrataRegistrationDataByRegistrationNumber, openDocInNewTab } = useStrrStrataStore()
+const {
+  downloadApplicationReceipt,
+  loadStrata,
+  loadStrataRegistrationDataByRegistrationNumber,
+  openDocInNewTab
+} = useStrrStrataStore()
 const {
   application,
   registration,

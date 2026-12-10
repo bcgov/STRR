@@ -264,7 +264,7 @@ const getRegistrationNocStatusDisplay = (nocStatus: RegistrationNocStatus | unde
   return t(`registrationNocStatus.${nocStatus}`)
 }
 
-const UNFILED_APPLICATION_STATUSES: string[] = [ApplicationStatus.DRAFT, ApplicationStatus.PAYMENT_DUE]
+const UNFILED_APPLICATION_STATUSES = new Set<string>([ApplicationStatus.DRAFT, ApplicationStatus.PAYMENT_DUE])
 
 /**
  * Filed applications, newest first (matches API RegistrationSerializer application_date desc). Like the API's
@@ -272,7 +272,7 @@ const UNFILED_APPLICATION_STATUSES: string[] = [ApplicationStatus.DRAFT, Applica
  * the registration's sub-status.
  */
 const getFiledRegistrationApplications = (reg: HousRegistrationResponse) =>
-  (reg.header?.applications ?? []).filter(app => !UNFILED_APPLICATION_STATUSES.includes(app.applicationStatus))
+  (reg.header?.applications ?? []).filter(app => !UNFILED_APPLICATION_STATUSES.has(app.applicationStatus))
 
 const getLatestRegistrationApplication = (reg: HousRegistrationResponse) =>
   getFiledRegistrationApplications(reg)[0]
