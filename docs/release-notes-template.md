@@ -1,0 +1,190 @@
+# STRR release notes template
+
+Write the release notes once and reuse them in three places: the release's Jira ticket, the GitHub Release, and the PO's updates to the STR Registry Product Team and stakeholders.
+
+[REGBACKLOG-421](https://hous-hpb.atlassian.net/browse/REGBACKLOG-421) (`v2.5.8`) is a worked example.
+
+## Writing rules
+
+- Use plain language and no emoji.
+- Each item says what the change fixes or enables for users or staff, not how the code changed.
+- Each item is one bullet: `**Title:** One or two sentences. ([REGBACKLOG-XXX](…))`.
+- Every Summary item links its Jira ticket or tickets, but not its PRs. A change with no ticket has no link in the Summary. PR numbers go in the Tickets & Pull Requests Included and Pull Requests Included sections.
+- A change that affects several applications appears under each of them. Under each application, describe what that application gains.
+- Combine dependency-only and security bumps into one item per application, such as "Python security patches", rather than one item per bump.
+- Leave changes that don't reach a deployed service out of the Summary: CI workflows, test-only changes, docs and devcontainers. Their tickets and PRs still go in the two PR sections. The exception is a workflow that staff use, such as a test email dispatch, which also goes in the Summary.
+- Versions are the exact target versions on `main` when the release branch is cut. Write them in backticks, such as `v1.2.3`, and the release branch too.
+
+## Template
+
+Copy everything below the line. Replace each `{…}` and delete any application section that has no changes.
+
+---
+
+# Production Release - v{X.Y.Z}
+
+## Release Information
+
+- **Release Branch:** `release/v{X.Y.Z}`
+- **GitHub Release:** [v{X.Y.Z} Release](https://github.com/bcgov/STRR/releases/tag/v{X.Y.Z})
+
+## Summary of Changes by Application
+
+### Examiner UI (`v{version}`)
+
+- **{Title}:** {What this fixes or enables for examiners.} ([REGBACKLOG-{id}](https://hous-hpb.atlassian.net/browse/REGBACKLOG-{id}))
+
+### Host UI (`v{version}`)
+
+- **{Title}:** {What this fixes or enables for hosts and property managers.} ({ticket links})
+
+### Strata Hotel UI (`v{version}`)
+
+- **{Title}:** {What this fixes or enables for strata hotel applicants.} ({ticket links})
+
+### Platform UI (`v{version}`)
+
+- **{Title}:** {What this fixes or enables for platform applicants.} ({ticket links})
+
+### Base UI Layer (`v{version}`)
+
+- **{Title}:** {The shared component or behaviour and which UIs use it.} ({ticket links})
+
+### STRR API (`v{version}`)
+
+- **{Title}:** {What this fixes or enables, in terms of the users or staff it serves.} ({ticket links})
+
+### Jobs & Queue Services
+
+- **{Service name} (`v{version}`):** {What changed for this job or queue service.} ({ticket links})
+- **{Service name with several changes} (`v{version}`):**
+  - **{Title}:** {What this change fixes or enables.} ({ticket links})
+- **{Group title}:** {Service} (`v{version}`), {Service} (`v{version}`) {shared change, such as patched Python dependencies}. ({ticket links})
+
+## Tickets & Pull Requests Included
+
+- [REGBACKLOG-{id}](https://hous-hpb.atlassian.net/browse/REGBACKLOG-{id}) - PR [#{pr}](https://github.com/bcgov/STRR/pull/{pr}), PR [#{pr}](https://github.com/bcgov/STRR/pull/{pr}): {Jira ticket title, in plain language}
+- No ticket - PR [#{pr}](https://github.com/bcgov/STRR/pull/{pr}): {PR title, in plain language}
+
+## Services to Deploy
+
+_Delete each line whose component has no changes since the last release._
+
+- **STRR API:** `v{version}`
+- **Examiner UI:** `v{version}`
+- **Host UI:** `v{version}`
+- **Strata UI:** `v{version}`
+- **Platform UI:** `v{version}`
+- **Base UI Layer:** `v{version}`
+- **STRR Email Service:** `v{version}`
+- **STRR Pay Service:** `v{version}`
+- **Batch Permit Listener:** `v{version}`
+- **Auto Approval Job:** `v{version}`
+- **Batch Permit Validator Job:** `v{version}`
+- **Interactions Update Job:** `v{version}`
+- **NOC Expiry Job:** `v{version}`
+- **Provisional Approval Job:** `v{version}`
+- **Registration Expiry Job:** `v{version}`
+- **Renewal Reminders Job:** `v{version}`
+- **Backfiller Job:** `v{version}`
+
+## Pull Requests Included
+
+- PR [#{pr}](https://github.com/bcgov/STRR/pull/{pr}): {PR title, as on GitHub} - [REGBACKLOG-{id}](https://hous-hpb.atlassian.net/browse/REGBACKLOG-{id})
+- PR [#{pr}](https://github.com/bcgov/STRR/pull/{pr}): {PR title, as on GitHub} - No ticket
+
+---
+
+## How to build each section
+
+Run these from a clone that has the `bcgov` remote for bcgov/STRR. `PREV` is the last production release tag.
+
+```bash
+PREV=v2.5.8
+git fetch bcgov main --tags
+```
+
+### Components and their folders
+
+| Name in the notes | Folder | Version file |
+| --- | --- | --- |
+| Examiner UI | `strr-examiner-web` | `package.json` |
+| Host UI | `strr-host-pm-web` | `package.json` |
+| Strata Hotel UI (Strata UI) | `strr-strata-web` | `package.json` |
+| Platform UI | `strr-platform-web` | `package.json` |
+| Base UI Layer | `strr-base-web` | `package.json` |
+| STRR API | `strr-api` | `pyproject.toml` |
+| STRR Email Service | `queue_services/strr-email` | `pyproject.toml` |
+| STRR Pay Service | `queue_services/strr-pay` | `pyproject.toml` |
+| Batch Permit Listener | `queue_services/batch-permit-validator` | `pyproject.toml` |
+| Auto Approval Job | `jobs/auto-approval` | `pyproject.toml` |
+| Batch Permit Validator Job | `jobs/batch-permit-validator` | `pyproject.toml` |
+| Interactions Update Job | `jobs/interactions-update` | `pyproject.toml` |
+| NOC Expiry Job | `jobs/noc_expiry` | `pyproject.toml` |
+| Provisional Approval Job | `jobs/provisional-approval` | `pyproject.toml` |
+| Registration Expiry Job | `jobs/registration_expiry` | `pyproject.toml` |
+| Renewal Reminders Job | `jobs/renewal-reminders` | `pyproject.toml` |
+| Backfiller Job | `jobs/strr-backfiller` | `pyproject.toml` |
+
+Check `jobs/` and `queue_services/` for new folders before each release. Add any you find to this table and to the Services to Deploy list in the template.
+
+### 1. Find what changed in each component
+
+```bash
+for d in strr-*-web strr-api queue_services/* jobs/*; do
+  n=$(git log --oneline $PREV..bcgov/main -- "$d" | wc -l)
+  [ "$n" -gt 0 ] && { echo "== $d"; git log --no-merges --format='  %h %s' $PREV..bcgov/main -- "$d"; }
+done
+```
+
+A component with no commits is left out of the notes and isn't deployed.
+
+### 2. Check that every changed component has a new version
+
+```bash
+for d in strr-*-web strr-api queue_services/* jobs/*; do
+  [ -z "$(git log -1 --format=%h $PREV..bcgov/main -- "$d")" ] && continue
+  f=$d/package.json; [ -f "$f" ] || f=$d/pyproject.toml
+  old=$(git show $PREV:$f 2>/dev/null | grep -m1 -E '^version *=|"version"' | sed -E 's/.*"([^"]+)".*/\1/')
+  new=$(git show bcgov/main:$f | grep -m1 -E '^version *=|"version"' | sed -E 's/.*"([^"]+)".*/\1/')
+  echo "$d $old -> $new"
+done
+```
+
+If a component changed but its version didn't, give it a patch bump in a PR under the release ticket before cutting the release branch. The new versions go into the Summary and Services to Deploy sections.
+
+### 3. Get the tickets and PRs for each commit
+
+- **Ticket:** look for `REGBACKLOG-{id}` in the commit subject, the commit body (`git log -1 --format=%b {sha}`) and the PR description (`gh pr view {pr} --repo bcgov/STRR --json body --jq .body`). The PR description is the only place some tickets are named, and a PR can cover more than one ticket.
+- **PR:** the `(#{pr})` at the end of a squash-merged subject. If there isn't one, run `gh api repos/bcgov/STRR/commits/{full sha}/pulls --jq '.[].number'`.
+- **Ticket title and status:** run `acli jira workitem view REGBACKLOG-{id} --fields summary,status`. This only reads from Jira and changes nothing.
+
+Flag any ticket that isn't yet at Ready for Prod or later, so the release owner can decide whether it ships.
+
+### 4. Write the Summary of Changes items
+
+1. Group the commits for each application by ticket. One ticket becomes one item, even if it took several PRs.
+2. Write the title as the outcome, such as "Email Confirmation Flow". Avoid the commit's wording, such as "feat(ui): add confirm email".
+3. Write the description from the ticket's summary and the PR description. Say who benefits and what they can now do, or what no longer goes wrong.
+4. Combine changes with no ticket that only bump dependencies or pins into one security-and-dependency item for that application.
+
+### 5. Build the Tickets & Pull Requests Included list
+
+List every ticket with all its PRs across all components, newest ticket first, followed by any PRs with no ticket. Each line ends with the ticket's Jira title, reworded into plain language where it needs it.
+
+Include the tickets left out of the Summary, such as CI, test or docs work, so the release owner can close them with the release.
+
+### 6. Build the Services to Deploy list
+
+Fill in the version on `main` for every component that has commits since `PREV`, and delete the lines for components with none. The list follows the order of the table above: the API and UIs, then the queue services, then the jobs.
+
+### 7. Build the Pull Requests Included list
+
+List every PR from step 3, newest first, with its title exactly as on GitHub and the tickets it's for. Mark a PR that hasn't merged yet with "(open)" after its number.
+
+```bash
+gh pr view {pr} --repo bcgov/STRR --json number,state,title,body \
+  --jq '[.number, .state, .title, ([(.title+" "+.body)|scan("REGBACKLOG-[0-9]+")]|unique|join(","))]|@tsv'
+```
+
+A PR description sometimes mentions a ticket only in passing, such as "this runs after REGBACKLOG-494's migration". Check any PR that comes back with more than one ticket, and keep only the tickets it was done for.
