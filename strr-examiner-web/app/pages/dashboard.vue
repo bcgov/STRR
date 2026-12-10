@@ -264,9 +264,18 @@ const getRegistrationNocStatusDisplay = (nocStatus: RegistrationNocStatus | unde
   return t(`registrationNocStatus.${nocStatus}`)
 }
 
-/** Newest application first (matches API RegistrationSerializer application_date desc). */
+const UNFILED_APPLICATION_STATUSES = new Set<string>([ApplicationStatus.DRAFT, ApplicationStatus.PAYMENT_DUE])
+
+/**
+ * Filed applications, newest first (matches API RegistrationSerializer application_date desc). Like the API's
+ * sub-status filters, this leaves out drafts and unpaid applications, so a host starting a renewal doesn't change
+ * the registration's sub-status.
+ */
+const getFiledRegistrationApplications = (reg: HousRegistrationResponse) =>
+  (reg.header?.applications ?? []).filter(app => !UNFILED_APPLICATION_STATUSES.has(app.applicationStatus))
+
 const getLatestRegistrationApplication = (reg: HousRegistrationResponse) =>
-  reg.header?.applications?.[0]
+  getFiledRegistrationApplications(reg)[0]
 
 const getLatestRegistrationApplicationStatus = (reg: HousRegistrationResponse): ApplicationStatus | undefined => {
   return getLatestRegistrationApplication(reg)?.applicationStatus as ApplicationStatus | undefined
@@ -312,14 +321,21 @@ const getRequirementsColumn = (app: HousApplicationResponse) => {
   return result
 }
 
-const hasRenewalApplication = (reg: HousRegistrationResponse): boolean => {
-  const applications = reg.header?.applications ?? []
-  return applications.some(app => app.applicationType === 'renewal')
-}
-
+/**
+ * Same predicate as the API's reviewRenew filter: no registration-level decider, and any renewal (not only the latest
+ * application) still in the provisional review queue with no decider. A newer application, such as a draft renewal,
+ * mustn't hide an older renewal that still awaits review.
+ */
 const isReviewRenew = (reg: HousRegistrationResponse): boolean => {
-  const latestAppStatus = getLatestRegistrationApplicationStatus(reg)
-  return hasRenewalApplication(reg) && !hasExaminerReview(reg) && isProvisionalReviewQueueStatus(latestAppStatus)
+  if (hasDecider(reg.header?.decider)) {
+    return false
+  }
+  const applications = reg.header?.applications ?? []
+  return applications.some(app =>
+    app.applicationType === 'renewal' &&
+    isProvisionalReviewQueueStatus(app.applicationStatus as ApplicationStatus | undefined) &&
+    !hasDecider(app.decider)
+  )
 }
 
 /**

@@ -324,7 +324,8 @@ export const useExaminerStore = defineStore('strr/examiner-store', () => {
       } else if (subStatus === APPROVED_SUB_STATUS) {
         hasApprovedSubStatus = true
         // "Approved" includes auto/full approvals and provisionals that were
-        // reviewed by an examiner.
+        // reviewed by an examiner, except rows labelled "Review Renew" (the API
+        // leaves those out).
         approvalMethods.add(ApplicationStatus.PROVISIONALLY_APPROVED)
         approvalMethods.add(ApplicationStatus.PROVISIONAL_REVIEW)
         approvalMethods.add(ApplicationStatus.AUTO_APPROVED)

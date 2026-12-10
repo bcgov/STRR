@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 import { flushPromises } from '@vue/test-utils'
-import { DateTime } from 'luxon'
+import { DateTime, Settings } from 'luxon'
 import { mockHostRegistration } from '../mocks/mockedData'
 import { emptyTodoRegistration } from './helpers/renewal-test-utils'
 
@@ -72,6 +72,27 @@ describe('Computed Properties in Renewals', () => {
     }
     const { isRenewalPeriodClosed } = useRenewals()
     expect(isRenewalPeriodClosed.value).toBe(true)
+  })
+
+  it('isRenewalPeriodClosed - stays open until the end of the last Vancouver day, as the API does', () => {
+    // The API sends the expiry in UTC with no offset: 16:59 on 2027-07-14 in Vancouver, so the last day is 2030-07-14.
+    // The browser is in Alaska, where reading it as local time would move the last day to 2030-07-15.
+    mockRegistration.value = {
+      ...mockHostRegistration,
+      status: RegistrationStatus.EXPIRED,
+      expiryDate: '2027-07-14T23:59:59'
+    }
+    Settings.defaultZone = 'America/Anchorage'
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2030-07-15T06:59:59Z')) // 23:59:59 on the last day
+      expect(useRenewals().isRenewalPeriodClosed.value).toBe(false)
+      vi.setSystemTime(new Date('2030-07-15T07:00:00Z')) // midnight
+      expect(useRenewals().isRenewalPeriodClosed.value).toBe(true)
+    } finally {
+      vi.useRealTimers()
+      Settings.defaultZone = 'system'
+    }
   })
 
   it('isRenewalPeriodClosed - return false when registration is null', () => {
@@ -276,6 +297,14 @@ describe('Renewal Helper Functions', () => {
     expect(result[0]!.hasRenewalTodo).toBe(true)
     expect(result[1]!.hasRenewalDraft).toBe(true)
     expect(result[1]!.renewalDraftId).toBe('draft-99')
+  })
+
+  it('fetchRegistrationsWithRenewalTodos - includes the renewal window', async () => {
+    const renewalWindow = { startDate: '2027-01-15', hasStarted: false }
+    mockGetTodoRegistration.mockResolvedValue({ ...emptyTodoRegistration, renewalWindow })
+    const { fetchRegistrationsWithRenewalTodos } = useRenewals()
+    const result = await fetchRegistrationsWithRenewalTodos([{ id: 1 }])
+    expect(result[0]!.renewalWindow).toEqual(renewalWindow)
   })
 
   it('fetchRegistrationsWithRenewalTodos - returns empty array for empty input', async () => {

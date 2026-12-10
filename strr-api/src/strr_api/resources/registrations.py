@@ -39,14 +39,13 @@ This module provides a simple flask blueprint with a single 'home' route that re
 
 import logging
 import traceback
-from datetime import datetime, timedelta
 from http import HTTPStatus
 from io import BytesIO
 
-from dateutil.relativedelta import relativedelta
 from flasgger import swag_from
 from flask import Blueprint, current_app, g, jsonify, request, send_file
 from flask_cors import cross_origin
+from sqlalchemy import and_, or_
 from werkzeug.utils import secure_filename
 
 from strr_api.common.auth import jwt
@@ -78,23 +77,19 @@ from strr_api.services import (
     SnapshotService,
     UserService,
 )
+from strr_api.services.application_service import RENEWAL_APPROVED_STATES, RENEWAL_FINISHED_STATES
 from strr_api.services.examiner_note_service import ExaminerNoteNotAllowedException, ExaminerNoteService
 from strr_api.services.registration_service import (
     REGISTRATION_STATES_STAFF_ACTION,
     REGISTRATION_STATES_STAFF_ASSIGNABLE,
 )
+from strr_api.utils.renewal_window import RenewalWindow
 from strr_api.utils.user_context import UserContext
 from strr_api.validators.DocumentUploadValidator import limit_document_upload_size, validate_document_upload
 
 logger = logging.getLogger("api")
 bp = Blueprint("registrations", __name__)
 
-# Days before expiry when renewal todos should appear
-DAYS_BEFORE_EXPIRY_BY_TYPE = {
-    RegistrationType.STRATA_HOTEL.value: 60,
-    RegistrationType.HOST.value: 40,
-    RegistrationType.PLATFORM.value: 40,
-}
 VALID_REGISTRATION_SORT_FIELDS = ["id", "registration_number", "start_date", "expiry_date", "status"]
 
 
@@ -706,22 +701,13 @@ def get_todos(registration_id):
             raise AuthException()
 
         todos = []
+        renewal_window = RenewalWindow.for_registration(registration)
 
         if registration.noc_status == RegistrationNocStatus.NOC_PENDING:
             todos.append({"task": {"type": "NOC_PENDING"}})
 
         if registration.status in [RegistrationStatus.ACTIVE, RegistrationStatus.EXPIRED]:
-            # Get the current time in UTC
-            current_time_utc = datetime.utcnow()
-            registration_expiry_datetime = registration.expiry_date
-
-            # Window in which todos should appear
-            days_before_expiry = DAYS_BEFORE_EXPIRY_BY_TYPE.get(registration.registration_type, 40)
-            threshold_datetime_start = registration_expiry_datetime - timedelta(days=days_before_expiry)
-            threshold_datetime_end = registration_expiry_datetime + relativedelta(years=3)
-            recent_submission_threshold = current_time_utc - relativedelta(years=1) + timedelta(days=days_before_expiry)
-
-            if threshold_datetime_start.date() <= current_time_utc.date() <= threshold_datetime_end.date():
+            if renewal_window.is_open:
                 renewal_application = (
                     Application.query.filter(
                         Application.registration_id == registration.id,
@@ -736,36 +722,35 @@ def get_todos(registration_id):
                 )
 
                 if renewal_application:
-                    if renewal_application.status == Application.Status.PAYMENT_DUE.value:
-                        todos.append(
-                            {
-                                "task": {
-                                    "type": "REGISTRATION_RENEWAL_PAYMENT_PENDING",
-                                    "detail": renewal_application.application_number,
-                                }
-                            }
-                        )
-                    else:
-                        todos.append(
-                            {
-                                "task": {
-                                    "type": "REGISTRATION_RENEWAL_DRAFT",
-                                    "detail": renewal_application.application_number,
-                                }
-                            }
-                        )
+                    is_payment_due = renewal_application.status == Application.Status.PAYMENT_DUE.value
+                    todo_type = (
+                        "REGISTRATION_RENEWAL_PAYMENT_PENDING" if is_payment_due else "REGISTRATION_RENEWAL_DRAFT"
+                    )
+                    todos.append({"task": {"type": todo_type, "detail": renewal_application.application_number}})
                 else:
+                    # Renew is hidden while a submitted renewal is still in progress, whenever it was submitted, as
+                    # create_application's 409 check refuses a new renewal then. It's also hidden once a renewal
+                    # submitted in this window is approved, provisionally or in full; an approval from an earlier
+                    # window doesn't count. A declined renewal never counts, so the host can renew again.
+                    finished_statuses = [status.value for status in RENEWAL_FINISHED_STATES]
+                    approved_statuses = [status.value for status in RENEWAL_APPROVED_STATES]
                     submitted_renewal_application = (
                         Application.query.filter(
                             Application.registration_id == registration.id,
                             Application.type == ApplicationType.RENEWAL.value,
-                            Application.status.notin_(
-                                [
-                                    Application.Status.DRAFT.value,
-                                    Application.Status.PAYMENT_DUE.value,
-                                ]
+                            or_(
+                                Application.status.notin_(
+                                    [
+                                        Application.Status.DRAFT.value,
+                                        Application.Status.PAYMENT_DUE.value,
+                                        *finished_statuses,
+                                    ]
+                                ),
+                                and_(
+                                    Application.status.in_(approved_statuses),
+                                    Application.application_date >= renewal_window.start_utc,
+                                ),
                             ),
-                            Application.application_date >= recent_submission_threshold,
                         )
                         .order_by(Application.application_date.desc())
                         .first()
@@ -774,7 +759,13 @@ def get_todos(registration_id):
                     if not submitted_renewal_application:
                         todos.append({"task": {"type": "REGISTRATION_RENEWAL"}})
 
-        return {"todos": todos}, HTTPStatus.OK
+        return {
+            "todos": todos,
+            "renewalWindow": {
+                "startDate": renewal_window.start_date.isoformat(),
+                "hasStarted": not renewal_window.is_not_yet_open,
+            },
+        }, HTTPStatus.OK
     except AuthException as auth_exception:
         return exception_response(auth_exception)
     except Exception as exception:
@@ -1227,11 +1218,11 @@ def search_registrations():
         items:
           type: string
           enum: [FULL_REVIEW_APPROVED, AUTO_APPROVED, PROVISIONALLY_APPROVED]
-        description: Approval method filter. Can provide multiple values.
+        description: Approval method filter, on the latest application's status. Can provide multiple values. Registrations that reviewRenew would match are left out of the approved results (FULL_REVIEW_APPROVED, AUTO_APPROVED, and provisional with an examiner decision), and provisional records with no examiner decision are only returned when no renewal has been filed.
       - in: query
         name: examinerReviewed
         type: boolean
-        description: When provided with approvalMethod, filter provisional records by whether an examiner decision exists at either registration level or latest application level.
+        description: When provided with approvalMethod, filter provisional records by whether an examiner decision exists at either registration level or latest application level. When omitted, provisional records of either kind are returned.
       - in: query
         name: nocStatus
         type: array
@@ -1250,7 +1241,7 @@ def search_registrations():
       - in: query
         name: reviewRenew
         type: boolean
-        description: When true, only return registrations with a filed renewal, no registration-level or latest-application decider, and latest application status in PROVISIONALLY_APPROVED/PROVISIONAL_REVIEW.
+        description: When true, only return registrations with no registration-level decider and at least one renewal in PROVISIONALLY_APPROVED/PROVISIONAL_REVIEW with no decider, whatever applications came after it.
     responses:
       200:
         description:

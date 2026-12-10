@@ -84,7 +84,7 @@ paths:
                         registrationType: HOST
                         status: ACTIVE
                         startDate: '2026-01-15T00:00:00Z'
-                        expiryDate: '2027-01-15T00:00:00Z'
+                        expiryDate: '2027-01-14T23:59:59Z'
                         updatedDate: '2026-09-07T18:42:11.203000Z'
                         cancelledDate: null
                         primaryContact:
@@ -189,7 +189,7 @@ paths:
                         registrationType: PLATFORM
                         status: ACTIVE
                         startDate: '2026-02-01T00:00:00Z'
-                        expiryDate: '2027-02-01T00:00:00Z'
+                        expiryDate: '2027-01-31T23:59:59Z'
                         updatedDate: '2026-09-08T10:15:30.123000Z'
                         cancelledDate: null
                         businessDetails:
@@ -240,7 +240,7 @@ paths:
                         registrationType: STRATA_HOTEL
                         status: ACTIVE
                         startDate: '2026-03-01T00:00:00Z'
-                        expiryDate: '2027-03-01T00:00:00Z'
+                        expiryDate: '2027-02-28T23:59:59Z'
                         updatedDate: '2026-09-09T14:22:45.542000Z'
                         cancelledDate: null
                         businessDetails:
@@ -482,8 +482,11 @@ components:
         expiryDate:
           type: string
           format: date-time
-          description: Expiry timestamp of the registration.
-          example: '2027-01-15T00:00:00Z'
+          description: >-
+            End of the registration's expiry day, as stored: 23:59:59 UTC on the expiry date (4:59:59 pm
+            Pacific). Compare dates, not times. To tell whether a registration is valid, use `status`: it
+            stays ACTIVE until the registration is marked EXPIRED, after the expiry day has ended.
+          example: '2027-01-14T23:59:59Z'
         updatedDate:
           type: string
           format: date-time
@@ -890,8 +893,11 @@ components:
         expiryDate:
           type: string
           format: date-time
-          description: Expiry timestamp of the registration.
-          example: '2027-02-01T00:00:00Z'
+          description: >-
+            End of the registration's expiry day, as stored: 23:59:59 UTC on the expiry date (4:59:59 pm
+            Pacific). Compare dates, not times. To tell whether a registration is valid, use `status`: it
+            stays ACTIVE until the registration is marked EXPIRED, after the expiry day has ended.
+          example: '2027-01-31T23:59:59Z'
         updatedDate:
           type: string
           format: date-time
@@ -1032,8 +1038,11 @@ components:
         expiryDate:
           type: string
           format: date-time
-          description: Expiry timestamp of the registration.
-          example: '2027-03-01T00:00:00Z'
+          description: >-
+            End of the registration's expiry day, as stored: 23:59:59 UTC on the expiry date (4:59:59 pm
+            Pacific). Compare dates, not times. To tell whether a registration is valid, use `status`: it
+            stays ACTIVE until the registration is marked EXPIRED, after the expiry day has ended.
+          example: '2027-02-28T23:59:59Z'
         updatedDate:
           type: string
           format: date-time

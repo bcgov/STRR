@@ -66,6 +66,19 @@ APPLICATION_STATES_STAFF_ACTION = [
     Application.Status.ADDITIONAL_INFO_REQUESTED,
 ]
 APPLICATION_UNPAID_STATES = [Application.Status.DRAFT, Application.Status.PAYMENT_DUE]
+# A renewal in one of these statuses has extended the registration. Provisional approval (PROVISIONAL_REVIEW, and its
+# NOC statuses) extends it at once, even though an examiner may still review it, so it counts as approved too.
+RENEWAL_APPROVED_STATES = [
+    Application.Status.FULL_REVIEW_APPROVED,
+    Application.Status.PROVISIONALLY_APPROVED,
+    Application.Status.AUTO_APPROVED,
+    Application.Status.PROVISIONAL_REVIEW,
+    Application.Status.PROVISIONAL_REVIEW_NOC_PENDING,
+    Application.Status.PROVISIONAL_REVIEW_NOC_EXPIRED,
+]
+RENEWAL_DECLINED_STATES = [Application.Status.DECLINED, Application.Status.PROVISIONALLY_DECLINED]
+# A renewal in any other status is still in progress, and blocks a new one
+RENEWAL_FINISHED_STATES = RENEWAL_APPROVED_STATES + RENEWAL_DECLINED_STATES
 APPLICATION_ASSIGN_STATES = [
     Application.Status.FULL_REVIEW,
     Application.Status.PROVISIONAL_REVIEW,
