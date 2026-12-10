@@ -4,15 +4,31 @@ Write the release notes once and reuse them in three places: the release's Jira 
 
 [REGBACKLOG-421](https://hous-hpb.atlassian.net/browse/REGBACKLOG-421) (`v2.5.8`) is a worked example.
 
+## Who does what
+
+- **Whoever writes the notes:** builds them with the steps under "How to build each section" and hands them to the developer running the release. Jira is only read, with ACLI. Nothing in Jira is changed, including the release ticket.
+- **The developer running the release:** creates the release ticket, titled "PROD RELEASE - vX.Y.Z", fills in the Jira Release Ticket line, and pastes the notes into the ticket and the GitHub Release.
+- **Version bumps:** if a changed component still needs a new version, ask the developer running the release before opening the bump PR. The PR goes under the release ticket. The release ticket is only needed for this; the notes can be built without it.
+
+## Generating the notes with Claude Code
+
+From a clone of this repo, prompt:
+
+```text
+Create the release notes for vX.Y.Z since vA.B.C, using docs/release-notes-template.md.
+```
+
+Add "Write them to {path}" to choose where the file goes. Claude follows this file: it reads Jira only with ACLI, flags tickets that aren't yet at Ready for Prod and changed components without a new version, and asks before opening a version bump PR.
+
 ## Writing rules
 
 - Use plain language and no emoji.
 - Each item says what the change fixes or enables for users or staff, not how the code changed.
 - Each item is one bullet: `**Title:** One or two sentences. ([REGBACKLOG-XXX](…))`.
-- Every Summary item links its Jira ticket or tickets, but not its PRs. A change with no ticket has no link in the Summary. PR numbers go in the Tickets & Pull Requests Included and Pull Requests Included sections.
+- Every Summary item links its Jira ticket or tickets, but not its PRs. A change with no ticket has no link in the Summary. PR numbers go in the Tickets Included and Pull Requests Included sections.
 - A change that affects several applications appears under each of them. Under each application, describe what that application gains.
 - Combine dependency-only and security bumps into one item per application, such as "Python security patches", rather than one item per bump.
-- Leave changes that don't reach a deployed service out of the Summary: CI workflows, test-only changes, docs and devcontainers. Their tickets and PRs still go in the two PR sections. The exception is a workflow that staff use, such as a test email dispatch, which also goes in the Summary.
+- Leave changes that don't reach a deployed service out of the Summary: CI workflows, test-only changes, docs and devcontainers. Their tickets and PRs still go in Tickets Included and Pull Requests Included. The exception is a workflow that staff use, such as a test email dispatch, which also goes in the Summary.
 - Versions are the exact target versions on `main` when the release branch is cut. Write them in backticks, such as `v1.2.3`, and the release branch too.
 
 ## Template
@@ -63,10 +79,10 @@ Copy everything below the line. Replace each `{…}` and delete any application 
   - **{Title}:** {What this change fixes or enables.} ({ticket links})
 - **{Group title}:** {Service} (`v{version}`), {Service} (`v{version}`) {shared change, such as patched Python dependencies}. ({ticket links})
 
-## Tickets & Pull Requests Included
+## Tickets Included
 
-- [REGBACKLOG-{id}](https://hous-hpb.atlassian.net/browse/REGBACKLOG-{id}) - PR [#{pr}](https://github.com/bcgov/STRR/pull/{pr}), PR [#{pr}](https://github.com/bcgov/STRR/pull/{pr}): {Jira ticket title, in plain language}
-- No ticket - PR [#{pr}](https://github.com/bcgov/STRR/pull/{pr}): {PR title, in plain language}
+- [REGBACKLOG-{id}](https://hous-hpb.atlassian.net/browse/REGBACKLOG-{id}): {Jira ticket title, in plain language} (PR [#{pr}](https://github.com/bcgov/STRR/pull/{pr}), PR [#{pr}](https://github.com/bcgov/STRR/pull/{pr}))
+- [REGBACKLOG-{id}](https://hous-hpb.atlassian.net/browse/REGBACKLOG-{id}): {Jira ticket title, in plain language} (no PR)
 
 ## Services to Deploy
 
@@ -92,8 +108,8 @@ _Delete each line whose component has no changes since the last release._
 
 ## Pull Requests Included
 
-- PR [#{pr}](https://github.com/bcgov/STRR/pull/{pr}): {PR title, as on GitHub} - [REGBACKLOG-{id}](https://hous-hpb.atlassian.net/browse/REGBACKLOG-{id})
-- PR [#{pr}](https://github.com/bcgov/STRR/pull/{pr}): {PR title, as on GitHub} - No ticket
+- PR [#{pr}](https://github.com/bcgov/STRR/pull/{pr}): {PR title, as on GitHub} ([REGBACKLOG-{id}](https://hous-hpb.atlassian.net/browse/REGBACKLOG-{id}))
+- PR [#{pr}](https://github.com/bcgov/STRR/pull/{pr}): {PR title, as on GitHub} (no ticket)
 
 ---
 
@@ -153,7 +169,7 @@ for d in strr-*-web strr-api queue_services/* jobs/*; do
 done
 ```
 
-If a component changed but its version didn't, give it a patch bump in a PR under the release ticket before cutting the release branch. The new versions go into the Summary and Services to Deploy sections.
+If a component changed but its version didn't, it needs a patch bump before the release branch is cut. Ask the developer running the release first, then open the bump PR under the release ticket ("PROD RELEASE - vX.Y.Z"). To find that ticket, search Jira with ACLI; don't create it. The new versions go into the Summary and Services to Deploy sections.
 
 ### 3. Get the tickets and PRs for each commit
 
@@ -161,7 +177,7 @@ If a component changed but its version didn't, give it a patch bump in a PR unde
 - **PR:** the `(#{pr})` at the end of a squash-merged subject. If there isn't one, run `gh api repos/bcgov/STRR/commits/{full sha}/pulls --jq '.[].number'`.
 - **Ticket title and status:** run `acli jira workitem view REGBACKLOG-{id} --fields summary,status`. This only reads from Jira and changes nothing.
 
-Flag any ticket that isn't yet at Ready for Prod or later, so the release owner can decide whether it ships.
+Flag any ticket that isn't yet at Ready for Prod or later, so the developer running the release can decide whether it ships.
 
 ### 4. Write the Summary of Changes items
 
@@ -170,11 +186,11 @@ Flag any ticket that isn't yet at Ready for Prod or later, so the release owner 
 3. Write the description from the ticket's summary and the PR description. Say who benefits and what they can now do, or what no longer goes wrong.
 4. Combine changes with no ticket that only bump dependencies or pins into one security-and-dependency item for that application.
 
-### 5. Build the Tickets & Pull Requests Included list
+### 5. Build the Tickets Included list
 
-List every ticket with all its PRs across all components, newest ticket first, followed by any PRs with no ticket. Each line ends with the ticket's Jira title, reworded into plain language where it needs it.
+List every ticket, one per line, newest first. Each line starts with the ticket number and its Jira title, reworded into plain language where it needs it. It ends with the ticket's PRs in parentheses, across all components. A ticket that shipped without a PR of its own ends with "(no PR)".
 
-Include the tickets left out of the Summary, such as CI, test or docs work, so the release owner can close them with the release.
+Include the tickets left out of the Summary, such as CI, test or docs work, so the developer can close them with the release.
 
 ### 6. Build the Services to Deploy list
 
@@ -182,7 +198,7 @@ Fill in the version on `main` for every component that has commits since `PREV`,
 
 ### 7. Build the Pull Requests Included list
 
-List every PR from step 3, newest first, with its title exactly as on GitHub and the tickets it's for. Mark a PR that hasn't merged yet with "(open)" after its number.
+List every PR from step 3, newest first, including PRs with no ticket. Each line starts with the PR number and its title exactly as on GitHub. It ends with the tickets the PR is for in parentheses, or "(no ticket)". Mark a PR that hasn't merged yet with "(open)" after its number.
 
 ```bash
 gh pr view {pr} --repo bcgov/STRR --json number,state,title,body \
