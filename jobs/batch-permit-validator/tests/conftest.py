@@ -33,12 +33,9 @@
 # POSSIBILITY OF SUCH DAMAGE.
 """Common setup and fixtures for the pytest suite used by this service."""
 
-import pytest
-
 # pylint: disable=invalid-name
 pytest_plugins = [
     "strr_test_utils.utils_fixtures",
-    "tests.fixtures.utils_fixtures",
-    "tests.fixtures.db_fixtures",
-    "tests.fixtures.redis_fixtures",
+    "strr_test_utils.db_fixtures",
+    "strr_test_utils.redis_fixtures",
 ]

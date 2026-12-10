@@ -3,7 +3,6 @@ from strr_api.models.application import Application
 from strr_api.models.rental import Registration
 from strr_test_utils.parent_fixtures import seed_parent_user_registration_application
 
-from provisional_approval.config import TestConfig
 from provisional_approval.job import create_app
 
 pytest_plugins = [
@@ -12,21 +11,6 @@ pytest_plugins = [
     "strr_test_utils.redis_fixtures",
     "strr_test_utils.parent_fixtures",
 ]
-
-
-@pytest.fixture(scope="session")
-def app(db_engine):
-    """
-    Flask app for integration tests.
-
-    The job package is ``provisional_approval`` while the repo folder is
-    ``provisional-approval`` (job name); wire ``create_app`` here so
-    strr_test_utils can run integration tests against this app.
-    """
-    TestConfig.SQLALCHEMY_DATABASE_URI = str(db_engine.url)
-    _app = create_app("test")
-    with _app.app_context():
-        yield _app
 
 
 @pytest.fixture
