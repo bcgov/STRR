@@ -36,9 +36,9 @@ class TerraformRunnerTest(unittest.TestCase):
                     for filename in re.findall(r"-var-file[= ]([^\s]+)", step.get("run", "")):
                         self.assertTrue((root / filename).is_file(), root / filename)
 
-    def test_input_validation_and_apply_branch_guard(self):
+    def test_input_validation_and_branch_guard(self):
         steps = load_workflow("strr-terraform.yaml")["jobs"]["terraform"]["steps"]
-        self.assertEqual(steps[0]["name"], "Validate inputs and apply branch")
+        self.assertEqual(steps[0]["name"], "Validate inputs and branch")
         for stack in ("api", "email", "validation", "../api", "", "api; echo unexpected"):
             for action in ("plan", "apply", "bootstrap", "destroy"):
                 for branch, protected in (("main", "true"), ("main", "false"), ("Jacky/example", "true")):
@@ -61,7 +61,7 @@ class TerraformRunnerTest(unittest.TestCase):
                         expected = (
                             stack in ("api", "email", "validation")
                             and action in ("plan", "apply", "bootstrap")
-                            and (action == "plan" or (branch == "main" and protected == "true"))
+                            and branch == "main" and protected == "true"
                         )
                         self.assertEqual(result.returncode == 0, expected, result.stderr)
 
@@ -69,7 +69,7 @@ class TerraformRunnerTest(unittest.TestCase):
         workflow = load_workflow("strr-terraform.yaml")
         job = workflow["jobs"]["terraform"]
         steps = {step["name"]: step for step in job["steps"]}
-        self.assertEqual(job["environment"], "${{ inputs.target || 'dev' }}")
+        self.assertEqual(job["environment"], "${{ (inputs.target || 'dev') == 'dev' && 'terraform-dev' || inputs.target }}")
         owner = job["env"]["TF_VAR_environment"]
         self.assertEqual(owner, "${{ inputs.target == 'uat' && matrix.stack == 'api' && 'test' || inputs.target || 'dev' }}")
         self.assertEqual(job["concurrency"]["group"], "strr-terraform-" + owner + "-${{ matrix.stack }}")
@@ -87,7 +87,8 @@ class TerraformRunnerTest(unittest.TestCase):
             for stack in ("api", "email", "validation"):
                 result = subprocess.run(
                     ["bash", "-e", "-o", "pipefail", "-c", step["run"]],
-                    env={**os.environ, "TF_TARGET": target, "TF_STACK": stack, "TF_ACTION": "plan"},
+                    env={**os.environ, "TF_TARGET": target, "TF_STACK": stack, "TF_ACTION": "plan",
+                         "GITHUB_REF": "refs/heads/main", "REF_PROTECTED": "true"},
                     capture_output=True, text=True,
                 )
                 expected = (target in ("dev", "test", "prod") or

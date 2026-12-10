@@ -33,3 +33,11 @@ run "preserve_prod_resources" {
     error_message = "Preserve the selected environment's resource names, routing and existing topology."
   }
 }
+
+run "reject_sandbox_document_bucket" {
+  command = plan
+  variables {
+    environment = "sandbox"
+  }
+  expect_failures = [var.environment]
+}

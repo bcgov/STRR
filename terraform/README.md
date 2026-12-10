@@ -1,8 +1,8 @@
 # STRR infrastructure
 
-API uploads, email and bulk validation use three Terraform roots. Terraform
-1.10.5 and Google provider 6.50.0 are pinned. Existing names and delivery settings
-come from the [environment configuration](https://github.com/bcgov/STRR/tree/Jacky/regbacklog-336-terraform/terraform/environments).
+API uploads, email and bulk validation use three Terraform roots. CI runs Terraform
+1.10.5. The roots allow Google provider 6.x, and their lock files select 6.50.0. Existing names and delivery settings
+come from the [environment configuration](https://github.com/bcgov/STRR/tree/main/terraform/environments).
 
 | Target | Project | State owner | Configured roots |
 | --- | --- | --- | --- |
@@ -30,37 +30,43 @@ Runtime identities, project IAM and dedicated log buckets remain under SRE owner
 
 ## Deployment and rollout
 
-[STRR Terraform](https://github.com/bcgov/STRR/blob/Jacky/regbacklog-336-terraform/.github/workflows/strr-terraform.yaml)
-accepts a target and root for manual plan, bootstrap or apply. Every write requires
-protected `main` and uses the selected GitHub environment, including PROD's
-existing reviewer gate. Each run checks and applies the same saved plan, rejects
-deletions, replacements, pending imports and resources in another project, then
-requires a no-change plan. Plans and state are not uploaded as artifacts.
+[STRR Terraform](https://github.com/bcgov/STRR/blob/main/.github/workflows/strr-terraform.yaml)
+accepts a target and root for manual plan, bootstrap or apply from protected
+`main`. Pull requests run the offline checks below. Apply uses the same saved
+plan that passed the safety check, then verifies a no-change plan.
 
-PR approval and merge authorize automatic DEV apply without another live-plan
-approval. Infrastructure-only pushes run the three DEV roots. Application CD
-uses DEV for pushes because only manual runs supply a target. It runs Terraform first
-for enabled targets on protected `main`; a Terraform failure
-blocks that deployment. Feature/hotfix/release deployment behavior is unchanged.
+Automatic Terraform is off when `STRR_TERRAFORM_ENVIRONMENTS` is unset or
+`[]`. Leave DEV out of that repository variable until all three roots are
+bootstrapped and verified. Then set it to `["dev"]`. From then on, merging an
+approved Terraform change applies all three DEV roots. Application CD runs its
+root first for enabled targets on protected `main`. A failed Terraform run
+blocks that deployment. Add each additional target after its own verification.
 
-Validate DEV first. After each target's access, bootstrap and runtime checks pass,
-add it to the repository variable `STRR_TERRAFORM_ENVIRONMENTS` (a JSON array,
-default `["dev"]`). For example, `["dev","test","uat"]` enables those application
-CD targets. Enabling UAT covers the shared document bucket and UAT's own email resources. Unsupported
-root/target combinations are skipped by application CD and rejected by manual
-Terraform runs. This setting enables routing; it does not grant cloud access.
+### Google Cloud authentication
 
-The workflow identity is `sa-strr-infra@bcrbk9-tools.iam.gserviceaccount.com`.
-GitHub supplies a short-lived identity token, so the Terraform job needs no application deployment secrets.
-Its current WIF trust is DEV-only. Before adopting another target, SRE must
-configure trust for that GitHub environment and resource/state access through the
-existing IAM process. Do not use the DEV environment to bypass PROD approval.
+The Terraform identity is `sa-strr-infra@bcrbk9-tools.iam.gserviceaccount.com`.
+The [SRE binding](https://github.com/bcgov/bcregistry-sre/blob/main/gcp/terraform/_config_project_other.auto.tfvars)
+trusts the GitHub subject `repo:bcgov/STRR:environment:dev`. That subject
+identifies the application environment and contains no branch restriction.
+
+Before any live DEV run:
+
+1. Create the GitHub environment `terraform-dev` and allow deployments only
+   from the branch `main`. Keep the application `dev` environment available to
+   feature branches.
+2. In SRE, replace the service account's `dev` subject binding with
+   `repo:bcgov/STRR:environment:terraform-dev`. Verify that the old binding is
+   gone and that only protected `main` can enter the new environment. Switching
+   the workflow alone cannot restrict who can use the service account.
+3. Before granting access for another target, verify a main-only restriction
+   on its Google Cloud trust or GitHub environment. Keep the existing
+   required reviewers on the `prod` environment.
 
 ## First adoption
 
 1. Confirm no other Terraform state owns the selected resources. Check the
    dedicated log destination and writer access using the
-   [bucket setup](https://github.com/bcgov/STRR/blob/Jacky/regbacklog-336-terraform/terraform/dev-bucket-security.md),
+   [bucket setup](https://github.com/bcgov/STRR/blob/main/terraform/bucket-security.md),
    substituting the selected environment's configured log bucket. Confirm
    environment-specific routing against a live plan before bootstrap.
 2. After review and merge, run `STRR Terraform` from protected `main`, selecting
@@ -71,7 +77,7 @@ existing IAM process. Do not use the DEV environment to bypass PROD approval.
    other resources must be unchanged. A failed import stops before apply and can
    be retried without discarding imported state. Ordinary apply stops on pending imports.
 4. Verify log delivery, version recovery and application behavior with fresh
-   synthetic files before enabling the target in application CD. A no-change
+   synthetic files before adding the target to `STRR_TERRAFORM_ENVIRONMENTS`. A no-change
    plan proves configuration convergence, not runtime behavior.
 
 After all configured roots are adopted and verified, remove the temporary

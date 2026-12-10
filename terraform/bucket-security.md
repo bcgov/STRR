@@ -1,14 +1,16 @@
-# STRR DEV bucket security
+# STRR bucket security
 
-This covers only STRR in `bcrbk9-dev`. SRE owns the log destination and its IAM.
+These settings cover STRR application buckets in each configured environment.
+SRE owns each log destination and its IAM. The examples below use DEV.
 The temporary GitHub bootstrap imports existing application resources first, then
 applies the reviewed source-bucket settings in a separate plan/apply. Other
 environments follow after DEV verification using their configured source and log
-buckets; see the [rollout instructions](https://github.com/bcgov/STRR/blob/Jacky/regbacklog-336-terraform/terraform/README.md#deployment-and-rollout).
+buckets; see the [rollout instructions](https://github.com/bcgov/STRR/blob/main/terraform/README.md#deployment-and-rollout).
 
 ## Dedicated log destination
 
-Destination: `bcrbk9-dev-strr-access-logs`. Confirm ownership, permitted log
+Use the `log_bucket` in the [environment configuration](https://github.com/bcgov/STRR/tree/main/terraform/environments).
+For DEV this is `bcrbk9-dev-strr-access-logs`. Confirm ownership, permitted log
 access, and the same VPC Service Controls perimeter, if one applies. The bucket
 must be in `NORTHAMERICA-NORTHEAST1`, like the three source buckets. It is a Cloud
 Storage access-log bucket, not a Cloud Logging log bucket.
@@ -46,7 +48,7 @@ access merely because they use the source buckets.
 
 SRE owns provisioning and ongoing management of this destination and its IAM;
 neither the API nor validation root should also import it. The existing
-`sa-strr-infra` permissions cover metadata on the three application buckets only,
+`sa-strr-infra` DEV bucket permissions cover metadata on the three DEV application buckets,
 not log-bucket creation or IAM. This draft does not widen those permissions or
 edit the SRE repository.
 
@@ -56,7 +58,7 @@ route, or an empty `logging` block just to satisfy a scanner. The destination's
 security review remains required; fixing the three source definitions is not
 security sign-off for this new bucket.
 
-## Three application buckets
+## DEV source bucket examples
 
 | Existing bucket | Prefix in the log bucket |
 | --- | --- |
@@ -86,18 +88,18 @@ review; do not describe an application delete as immediate erasure of all copies
 1. Confirm that the existing source resources are not owned by another Terraform
    state. Keep the destination under SRE ownership; do not import it here.
 2. Check the destination settings above. The October 7
-   bucket inventory confirmed the destination, region, private access, versioning,
+   DEV bucket inventory confirmed the destination, region, private access, versioning,
    30-day cleanup rule and seven-day soft delete. Its IAM binding still needs
    verification through actual log delivery; the operator's bucket-policy read
    returned 403. This does not require a new personal IAM grant before bootstrap.
-3. After review and merge, run the temporary `bootstrap` action for each DEV
-   root using the [workflow instructions](https://github.com/bcgov/STRR/blob/Jacky/regbacklog-336-terraform/terraform/README.md#first-adoption).
+3. After review and merge, run the temporary `bootstrap` action for each configured
+   root in the target using the [workflow instructions](https://github.com/bcgov/STRR/blob/main/terraform/README.md#first-adoption).
    This records the existing resources in state without modifying them, then
    separately plans and applies only the source-bucket settings. Do not have an
    operator apply these settings manually first.
 4. Using fresh synthetic files, verify version creation on replacement/deletion,
-   recovery and log delivery under all three prefixes. Account for the validation
-   bucket's Eventarc routing before choosing fixtures. Use synthetic files only.
+   recovery and log delivery for each configured source bucket. Account for the
+   validation bucket's Eventarc routing before choosing fixtures. Use synthetic files only.
    Do not shorten live retention to speed up tests.
 5. Confirm no-change plans for all roots. Remove the temporary bootstrap action after all configured roots are adopted
    and verified, as documented in the workflow instructions.

@@ -53,6 +53,7 @@ permissions:
 jobs:
   terraform:
     name: Terraform ${{ inputs.target || 'dev' }} ${{ matrix.stack }} - ${{ inputs.action || 'apply' }}
+    if: github.event_name != 'push' || contains(fromJSON(vars.STRR_TERRAFORM_ENVIRONMENTS || '[]'), 'dev')
     strategy:
       fail-fast: false
       matrix:
@@ -62,7 +63,7 @@ jobs:
       queue: max
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    environment: ${{ inputs.target || 'dev' }}
+    environment: ${{ (inputs.target || 'dev') == 'dev' && 'terraform-dev' || inputs.target }}
     timeout-minutes: 30
 
     defaults:
@@ -78,7 +79,7 @@ jobs:
       REF_PROTECTED: ${{ github.ref_protected }}
 
     steps:
-      - name: Validate inputs and apply branch
+      - name: Validate inputs and branch
         run: |
           case "$TF_STACK" in
             api|email|validation) ;;
@@ -93,8 +94,8 @@ jobs:
             bootstrap) [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]] || exit 1 ;;
             *) echo "Unsupported Terraform action: $TF_ACTION" >&2; exit 1 ;;
           esac
-          if [[ "$TF_ACTION" != "plan" && ( "$GITHUB_REF" != "refs/heads/main" || "$REF_PROTECTED" != "true" ) ]]; then
-            echo "Terraform writes require protected main." >&2
+          if [[ "$GITHUB_REF" != "refs/heads/main" || "$REF_PROTECTED" != "true" ]]; then
+            echo "Live Terraform runs require protected main." >&2
             exit 1
           fi
 

@@ -20,8 +20,8 @@ variable "environment" {
   default     = "dev"
 
   validation {
-    condition     = contains(["dev", "test", "sandbox", "prod"], var.environment)
-    error_message = "Use a configured resource-owning environment."
+    condition     = contains(["dev", "test", "prod"], var.environment)
+    error_message = "Use dev, test or prod. The UAT document bucket belongs to test."
   }
 }
 
