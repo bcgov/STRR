@@ -10,8 +10,8 @@
  * Usage:
  *   node tests/layer-contract/collect.mjs --out=<file>
  *       write the current snapshot as JSON
- *   node tests/layer-contract/collect.mjs --env=empty --out=<file>
- *       write only the runtime config, with the env vars empty
+ *   node tests/layer-contract/collect.mjs --env=unset --out=<file>
+ *       write only the runtime config, with the env vars unset (and no .env file loaded)
  *   node tests/layer-contract/collect.mjs --write-fixture
  *       freeze what the layer provides today into fixture.json (only possible while the layer package is installed)
  */
@@ -36,7 +36,7 @@ const { defuFn } = await importFromNuxt('defu')
 const { createJiti } = await importFromNuxt('jiti')
 
 const args = new Set(process.argv.slice(2))
-const envMode = args.has('--env=empty') ? 'empty' : 'names'
+const envMode = args.has('--env=unset') ? 'unset' : 'names'
 // modules log to stdout, so results go to a file rather than stdout
 const outFile = process.argv.find(arg => arg.startsWith('--out='))?.slice('--out='.length)
 const writeJson = (file, value) => writeFileSync(file, JSON.stringify(value, null, 2) + '\n')
@@ -76,8 +76,12 @@ const layerRootSpellings = [...new Set([
 ])].sort((a, b) => b.length - a.length)
 const pinnedEnv = envVarsReadBy(layerRoots.map(r => join(r, 'nuxt.config.ts')).filter(existsSync))
 for (const name of pinnedEnv) {
-  // "names" shows which env var feeds each setting; "empty" shows the defaults used when it is unset
-  process.env[name] = envMode === 'names' ? `env:${name}` : ''
+  // "names" shows which env var feeds each setting; "unset" shows what each setting gets when its env var is missing
+  if (envMode === 'names') {
+    process.env[name] = `env:${name}`
+  } else {
+    delete process.env[name]
+  }
 }
 
 // --- normalization ------------------------------------------------------------------------------
@@ -159,9 +163,16 @@ function walkFiles (dir, base = dir) {
 
 // --- runtime config only (fast path) ------------------------------------------------------------
 
-if (envMode === 'empty') {
-  const options = await loadNuxtConfig({ cwd: rootDir })
-  writeJson(outFile, { runtimeConfigPublic: normalize(options.runtimeConfig.public) })
+if (envMode === 'unset') {
+  const options = await loadNuxtConfig({ cwd: rootDir, dotenv: false })
+  const runtimeConfigPublic = normalize(options.runtimeConfig.public)
+  // a setting whose env var is missing resolves to undefined and drops out of the merge: keep it as "[undefined]"
+  for (const path of options._layers.flatMap(layer => leafPaths(layer.config.runtimeConfig?.public ?? {}))) {
+    if (getPath(runtimeConfigPublic, path) !== undefined) { continue }
+    const parent = path.slice(0, -1).reduce((o, k) => (o[k] ??= {}), runtimeConfigPublic)
+    parent[path.at(-1)] = '[undefined]'
+  }
+  writeJson(outFile, { runtimeConfigPublic: normalize(runtimeConfigPublic) }) // normalize again to sort the keys
   process.exit(0)
 }
 
@@ -314,7 +325,7 @@ const fixture = {
     const workDir = makeWorkDir()
     try {
       const out = join(workDir, 'env.json')
-      const childArgs = [fileURLToPath(import.meta.url), '--env=empty', `--out=${out}`]
+      const childArgs = [fileURLToPath(import.meta.url), '--env=unset', `--out=${out}`]
       execFileSync(process.execPath, childArgs, { stdio: 'ignore' })
       return JSON.parse(readFileSync(out, 'utf8')).runtimeConfigPublic
     } finally {

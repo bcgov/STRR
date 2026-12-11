@@ -67,7 +67,7 @@ let runtimeDefaults: Record<string, Json>
 
 beforeAll(() => {
   snapshot = collect()
-  runtimeDefaults = collect('--env=empty').runtimeConfigPublic
+  runtimeDefaults = collect('--env=unset').runtimeConfigPublic
 }, 180_000)
 
 describe('what strr-base-web gets from the core layer', () => {
@@ -121,7 +121,7 @@ describe('what strr-base-web gets from the core layer', () => {
     expect(currentValuesOf(fromEnv, snapshot.configSettings)).toEqual(fromEnv)
   })
 
-  it('uses the same runtime config defaults when the env vars are empty', () => {
+  it('uses the same runtime config defaults when the env vars are unset', () => {
     expect(currentValuesOf(flatten(fixture.runtimeConfigDefaults), runtimeDefaults))
       .toEqual(flatten(fixture.runtimeConfigDefaults))
   })
