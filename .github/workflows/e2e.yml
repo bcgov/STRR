@@ -1,0 +1,57 @@
+name: STRR Platform sandbox payment
+run-name: Platform sandbox payment in ${{ inputs.target }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Environment for the new test application and sandbox payment
+        required: true
+        type: choice
+        options: [test, uat]
+        default: test
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platform-sandbox-payment-${{ inputs.target }}
+  cancel-in-progress: false
+
+jobs:
+  payment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: strr-platform-web
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Require a fresh dispatch
+        if: github.run_attempt != '1'
+        run: |
+          echo "::error::Check the previous sandbox invoice before starting a new run."
+          exit 1
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: strr-platform-web/package.json
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Run the Platform payment check
+        env:
+          STRR_PAYMENT_ENV: ${{ inputs.target }}
+          PLAYWRIGHT_TEST_BCSC_USERNAME: ${{ secrets.PLAYWRIGHT_TEST_BCSC_USERNAME }}
+          PLAYWRIGHT_TEST_BCSC_PASSWORD: ${{ secrets.PLAYWRIGHT_TEST_BCSC_PASSWORD }}
+          CYPRESS_CREDITCARD: ${{ secrets.CYPRESS_CREDITCARD }}
+        run: |
+          # Playwright errors can include checkout fields. Only print step names and source locations.
+          pnpm exec playwright test --config=playwright.payment.config.ts --reporter=json 2>/dev/null |
+            jq -r '
+              (.. | objects | .steps[]? | "\(.title): \(if .error then "failed" else "passed" end)"),
+              (.. | objects | .errorLocation? // empty | "Failure at \(.file | split("/") | last):\(.line)")
+            ' || { echo "::error::Payment check failed. Check the sandbox invoice before starting another run."; exit 1; }

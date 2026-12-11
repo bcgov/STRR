@@ -46,6 +46,8 @@ pnpm test:e2e:ui
 
 ## E2E Testing
 
+To check a deployed Platform payment, open the [payment workflow in GitHub Actions](https://github.com/bcgov/STRR/actions/workflows/e2e.yml), select **Run workflow**, and choose `test` or `uat`. Each run creates a fresh test application, cancels checkout, then pays the same invoice in the sandbox and checks the dashboard and receipt.
+
 To run Playwright in the terminal:
 ```bash
 pnpm test:e2e
