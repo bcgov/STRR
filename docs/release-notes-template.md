@@ -12,13 +12,13 @@ Write the release notes once and reuse them in three places: the release's Jira 
 
 ## Generating the notes with Claude Code
 
-From a clone of this repo, prompt:
+From a clone of this repo, run the `release-notes` skill with the new version, the previous tag and, optionally, the file to write:
 
 ```text
-Create the release notes for vX.Y.Z since vA.B.C, using docs/release-notes-template.md.
+/release-notes vX.Y.Z vA.B.C {path}
 ```
 
-Add "Write them to {path}" to choose where the file goes. Claude follows this file: it reads Jira only with ACLI, includes tickets in UAT, Ready for Prod or Closed plus the release ticket, lists the tickets and PRs it left out, flags changed components without a new version, and asks before opening a version bump PR. It links the tickets to the release ticket in Jira only if you ask it to (step 10).
+Without a path, Claude asks where to write the notes. The skill, in `.claude/skills/release-notes/SKILL.md`, only points Claude here, so this file stays the one place to change the rules. Claude follows this file: it reads Jira only with ACLI, includes tickets in UAT, Ready for Prod or Closed plus the release ticket, lists the tickets and PRs it left out, flags changed components without a new version, and asks before opening a version bump PR. It links the tickets to the release ticket in Jira only if you ask it to (step 10).
 
 ## Writing rules
 
