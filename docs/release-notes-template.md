@@ -103,6 +103,32 @@ _Delete each line whose component has no changes since the last release._
 - **Renewal Reminders Job:** `v{version}`
 - **Backfiller Job:** `v{version}`
 
+## Deployment Notes
+
+_Delete any subsection with nothing in it._
+
+### Before Deploying
+
+- **{Title}:** {What to check, set or confirm before deploying, and where.} ({ticket links})
+
+### Deploy Order
+
+- {Which component to deploy first, and what goes wrong otherwise.} ({ticket links})
+
+### Database Migrations
+
+The STRR API deploy runs these migrations, in this order:
+
+| Migration | What it does | Ticket |
+| --- | --- | --- |
+| `{migration name}` | {What it changes} | {ticket link} |
+
+{For each migration that changes or deletes data: where it runs, and the line to expect in the `strr-api-db-migration-prod` log.}
+
+### Feature Flags
+
+- `{flag}` (LaunchDarkly): {Its Production setting for this release, and when to change it.} ({ticket links})
+
 ## Tickets Included
 
 - [REGBACKLOG-{id}](https://hous-hpb.atlassian.net/browse/REGBACKLOG-{id}): {Jira ticket title, in plain language} (PR [#{pr}](https://github.com/bcgov/STRR/pull/{pr}), PR [#{pr}](https://github.com/bcgov/STRR/pull/{pr}))
@@ -220,13 +246,25 @@ The same status rules apply: tickets in UAT, Ready for Prod or Closed go in the 
 
 Fill in the version on `main` for every component that has commits since `PREV`, and delete the lines for components with none. The list follows the order of the table above: the API and UIs, then the queue services, then the jobs.
 
-### 7. Build the Tickets Included list
+### 7. Write the Deployment Notes
+
+Cover everything that ships, including changes for tickets left out of the notes.
+
+- **Migrations:** list the migrations added since `PREV`, in revision order:
+  `git diff --name-only --diff-filter=A $PREV bcgov/main -- strr-api/migrations/versions`
+  For each one that changes or deletes data, copy the expected log line from its PR description.
+- **Settings:** list the deploy settings that changed, then read each diff:
+  `git diff --stat $PREV bcgov/main -- '*/devops/*'`
+- **Rollout notes:** search each PR description for vault values, LaunchDarkly flags, deploy order and "before merge" or "before deploy" steps.
+- **Migration image:** always include the note that the Production migration job's image comes from `:dev` by way of `:test`, so `:test` must be a build of `main`.
+
+### 8. Build the Tickets Included list
 
 List every ticket, one per line, newest first. Each line starts with the ticket number and its Jira title, reworded into plain language where it needs it. It ends with the ticket's PRs in parentheses, across all components. A ticket that shipped without a PR of its own ends with "(no PR)".
 
 Include the tickets left out of the Summary, such as CI, test or docs work, so the developer can close them with the release.
 
-### 8. Build the Pull Requests Included list
+### 9. Build the Pull Requests Included list
 
 List every PR from steps 3 and 4, newest first, including PRs with no ticket and PRs outside the component folders. Each line starts with the PR number and its title exactly as on GitHub. It ends with the tickets the PR is for in parentheses, or "(no ticket)". Mark a PR that hasn't merged yet with "(open)" after its number.
 
