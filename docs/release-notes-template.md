@@ -241,6 +241,13 @@ The same status rules apply: tickets in UAT, Ready for Prod or Closed go in the 
 2. Write the title as the outcome, such as "Email Confirmation Flow". Avoid the commit's wording, such as "feat(ui): add confirm email".
 3. Write the description from the ticket's summary and the PR description. Say who benefits and what they can now do, or what no longer goes wrong.
 4. Combine changes with no ticket that only bump dependencies or pins into one security-and-dependency item for that application.
+5. Check each change in `strr-base-web` for the UIs it reaches. The other UIs extend the base layer, so a change to a shared component, layout, store or composable ships in every UI that uses it, even when no commit touches that UI's folder. Search each UI's `app` folder for what changed, for example:
+
+   ```bash
+   grep -rln -E "connect-form|useConnectFeeStore" strr-*-web/app
+   ```
+
+   Add an item under each UI that uses it, describe what users of that UI will see, and end the item with "This comes from the Base UI Layer." In the Base UI Layer item, name the UIs that use it. Leave out a UI whose own code turns off or replaces the change.
 
 ### 6. Build the Services to Deploy list
 
