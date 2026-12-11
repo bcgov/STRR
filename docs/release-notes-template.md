@@ -217,9 +217,13 @@ Keep tickets in UAT, Ready for Prod or Closed, and flag the UAT ones to the deve
 
 Left-out tickets whose code is on `main` still ship when the release branch is cut, so give the developer running the release a list of them, grouped by status, with the PRs and Summary items that were dropped. They decide whether to hold or revert the code, or to wait for the tickets to move on and rebuild the notes. Versions stay as they are on `main`, because that's what deploys.
 
-### 4. Find tickets with no matching commit
+### 4. Check Jira for links the commits don't show
 
-Some tickets are done in PRs whose commits don't name them, or have no PR of their own. Search Jira for every ticket in Ready for Prod or UAT:
+Commits and PR descriptions don't name every ticket. A ticket can name a PR that doesn't name it back, and some tickets have no PR of their own.
+
+First, read every ticket from step 3 with `acli jira workitem view REGBACKLOG-{id} --fields description,comment`. Look for its PRs, written as links (`/pull/{pr}`) or as bare numbers (`#{pr}`). Check that a bare number is a bcgov/STRR PR. If the PR merged after `PREV`, it belongs to that ticket: add it to the ticket's PRs and the ticket to the PR's, even if the PR was "no ticket" in step 3.
+
+Then search Jira for every ticket in Ready for Prod or UAT:
 
 ```bash
 acli jira workitem search --jql 'project = REGBACKLOG AND status in ("Ready for Prod", "UAT") ORDER BY key DESC' \
@@ -231,7 +235,8 @@ For each ticket that step 3 didn't find:
 - **Read the ticket:** run `acli jira workitem view REGBACKLOG-{id} --fields summary,status,description,comment,issuelinks,parent`. Its description often lists its PRs.
 - **PR since `PREV`:** if a listed PR merged after `PREV`, the ticket is in this release. Assign the PR to it, even if the PR was "no ticket" in step 3. Ignore listed PRs that were closed without merging or that shipped in an earlier release.
 - **Epic:** if the ticket is an epic whose child tickets are in this release, list it in Tickets Included with "(no PR)".
-- **No match:** if nothing ties the ticket to this release, don't add it. List it for the developer running the release, who decides whether it ships with "(no PR)", shipped earlier, or isn't done.
+- **No match, Ready for Prod:** list it in Tickets Included with "(no PR)". Ready for Prod means it's waiting for this release, even when no PR in it names the ticket. Flag it to the developer running the release, who can take it out if it shipped earlier.
+- **No match, UAT:** don't add it. List it for the developer running the release, who decides whether it ships with "(no PR)" or isn't done.
 
 The same status rules apply: tickets in UAT, Ready for Prod or Closed go in the notes.
 
