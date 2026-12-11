@@ -34,12 +34,16 @@
 """Service to interact with the applications model."""
 
 import copy
+import hashlib
 from datetime import datetime, time, timedelta, timezone
-from typing import Optional
+from typing import Any, Optional
 
 from flask import current_app
+from sqlalchemy import and_, func, or_
+from sqlalchemy.orm import joinedload
 
 from strr_api.enums.enum import ApplicationType, PaymentStatus, RegistrationStatus
+from strr_api.exceptions import ValidationException
 from strr_api.models import Application, Events, NoticeOfConsideration, Registration, User
 from strr_api.models.application import ApplicationSerializer
 from strr_api.models.dataclass import ApplicationSearch
@@ -47,7 +51,7 @@ from strr_api.models.rental import PropertyContact
 from strr_api.services.email_service import EmailService
 from strr_api.services.events_service import EventsService
 from strr_api.services.gcp_storage_service import GCPStorageService
-from strr_api.services.registration_service import RegistrationService
+from strr_api.services.registration_service import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, RegistrationService
 from strr_api.services.user_service import UserService
 from strr_api.utils.date_util import DateUtil
 
@@ -536,3 +540,133 @@ class ApplicationService:
             visible_to_applicant=True,
         )
         return application
+
+    APPLICATION_UNIT_DETAIL_FIELDS = (
+        "parcelIdentifier",
+        "businessLicense",
+        "businessLicenseExpiryDate",
+        "blExemptReason",
+        "propertyType",
+        "ownershipType",
+        "rentalUnitSpaceType",
+        "hostResidence",
+        "isUnitOnPrincipalResidenceProperty",
+        "numberOfRoomsForRent",
+        "strataHotelRegistrationNumber",
+        "prExemptReason",
+        "strataHotelCategory",
+        "rentalUnitSetupOption",
+        "hostType",
+    )
+
+    @staticmethod
+    def _to_server_naive(dt: datetime) -> datetime:
+        """Convert an aware datetime to naive server-local time matching BaseModel.modified/created."""
+        if dt.tzinfo is None:
+            return dt
+        return dt.astimezone().replace(tzinfo=None)
+
+    @staticmethod
+    def _to_iso_z(dt: Optional[datetime]) -> Optional[str]:
+        """Format a naive server-local or aware datetime as ISO-8601 UTC string with Z suffix."""
+        if not dt:
+            return None
+        return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+    @classmethod
+    def _project_application_unit_details(cls, raw_unit_details: Any) -> Optional[dict[str, Any]]:
+        """Project a fixed, typed allowlist of unitDetails fields from application_json."""
+        if not isinstance(raw_unit_details, dict):
+            return None
+        return {field: raw_unit_details.get(field) for field in cls.APPLICATION_UNIT_DETAIL_FIELDS}
+
+    @classmethod
+    def _serialize_application_for_query(cls, app: Application) -> dict[str, Any]:
+        """Project an Application into the POST /applications:query response shape."""
+        app_json = app.application_json if isinstance(app.application_json, dict) else {}
+        reg_block = app_json.get("registration") if isinstance(app_json.get("registration"), dict) else {}
+        reg_unit_details = reg_block.get("unitDetails")
+        raw_unit_details = reg_unit_details if reg_unit_details is not None else app_json.get("unitDetails")
+        effective_modified = app.modified or app.created
+
+        return {
+            "applicationNumber": app.application_number,
+            "registrationId": app.registration_id,
+            "registrationNumber": app.registration.registration_number if app.registration else None,
+            "applicationDate": cls._to_iso_z(app.application_date),
+            "updatedDate": cls._to_iso_z(effective_modified),
+            "applicationType": app.type,
+            "status": app.status,
+            "unitDetails": cls._project_application_unit_details(raw_unit_details),
+        }
+
+    @classmethod
+    def _apply_query_cursor(cls, query, sort_ts, cursor_pos: Optional[dict[str, Any]]):
+        """Apply keyset seek predicate for (COALESCE(modified, created), id) cursor position."""
+        if not cursor_pos:
+            return query
+        c_mod_str = cursor_pos.get("modified")
+        c_app_id = cursor_pos.get("applicationId")
+        if (
+            not isinstance(c_mod_str, str)
+            or not c_mod_str
+            or not isinstance(c_app_id, int)
+            or isinstance(c_app_id, bool)
+        ):
+            raise ValidationException("Invalid cursor position payload.")
+        c_mod = cls._to_server_naive(RegistrationService.parse_timestamp(c_mod_str))
+        return query.filter(
+            or_(
+                sort_ts > c_mod,
+                and_(sort_ts == c_mod, Application.id > c_app_id),
+            )
+        )
+
+    @classmethod
+    def execute_query(cls, payload: dict[str, Any]) -> dict[str, Any]:
+        """Execute paginated application query with keyset cursor and incremental updatedSince."""
+        limit = payload.get("limit") if payload.get("limit") is not None else DEFAULT_PAGE_LIMIT
+        if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1 or limit > MAX_PAGE_LIMIT:
+            raise ValidationException(f"Page limit must be an integer between 1 and {MAX_PAGE_LIMIT}.")
+
+        has_registration = True if payload.get("hasRegistration") is None else bool(payload.get("hasRegistration"))
+        updated_since_raw = payload.get("updatedSince")
+        updated_since = (
+            RegistrationService.parse_timestamp(updated_since_raw) if updated_since_raw is not None else None
+        )
+
+        ts_key = updated_since.isoformat() if updated_since else ""
+        scope_hash = hashlib.sha256(f"app_query:reg={has_registration}|ts={ts_key}".encode("utf-8")).hexdigest()[:16]
+
+        cursor_raw = payload.get("cursor")
+        cursor_pos = (
+            RegistrationService.decode_and_validate_cursor(cursor_raw, scope_hash) if cursor_raw is not None else None
+        )
+
+        sort_ts = func.coalesce(Application.modified, Application.created)
+        query = Application.query.options(joinedload(Application.registration)).filter(
+            Application.status != Application.Status.DRAFT.value,
+            sort_ts.isnot(None),
+        )
+        if has_registration:
+            query = query.filter(Application.registration_id.isnot(None))
+
+        if updated_since:
+            query = query.filter(sort_ts >= cls._to_server_naive(updated_since))
+
+        query = cls._apply_query_cursor(query, sort_ts, cursor_pos)
+        rows = query.order_by(sort_ts.asc(), Application.id.asc()).limit(limit + 1).all()
+        has_more = len(rows) > limit
+        page = rows[:limit]
+
+        items = [cls._serialize_application_for_query(app) for app in page]
+        next_cursor = None
+        if has_more and page:
+            last_app = page[-1]
+            last_ts = last_app.modified or last_app.created
+            next_cursor = RegistrationService.generate_cursor(
+                {"modified": cls._to_iso_z(last_ts), "applicationId": last_app.id},
+                scope_hash,
+            )
+
+        return {"items": items, "nextCursor": next_cursor}

@@ -37,10 +37,12 @@
 
 from datetime import datetime, timedelta, timezone
 from http import HTTPStatus
+from pathlib import Path
 
 import pytest
+import yaml
 
-from strr_api.enums.enum import OAuthScope, RegistrationStatus, RegistrationType
+from strr_api.enums.enum import OAuthScope, PropertyType, RegistrationStatus, RegistrationType
 from strr_api.models import (
     Address,
     Application,
@@ -51,12 +53,14 @@ from strr_api.models import (
     PlatformRepresentative,
     PropertyManager,
     Registration,
+    RentalProperty,
     StrataHotel,
     StrataHotelBuilding,
     StrataHotelRegistration,
     StrataHotelRepresentative,
     User,
 )
+from strr_api.services.application_service import ApplicationService
 from strr_api.services.registration_service import RegistrationService
 from tests.integration.helpers import assert_json_keys, assert_status
 from tests.integration.registration_seed import seed_serializable_host_registration
@@ -722,3 +726,143 @@ def test_v1_query_targeted_lookup_ok(client, session, auth_header_read_only, int
     data = assert_json_keys(rv, "items")
     assert len(data["items"]) == 1
     assert data["items"][0]["registrationNumber"] == seeded["registration_number"]
+
+
+def test_query_host_unit_details_expanded_fields(client, session, auth_header_read_only, integration_account_id):
+    """Verify HOST snapshot unitDetails includes all REGBACKLOG-466 fields and PropertyType.name."""
+    seeded = seed_serializable_host_registration(
+        session,
+        account_id=integration_account_id,
+        registration_number="H466000001",
+    )
+    reg = session.get(Registration, seeded["registration_id"])
+    rental = reg.rental_property
+    rental.space_type = "ENTIRE_HOME"
+    rental.host_residence = "SAME_UNIT"
+    rental.is_unit_on_principal_residence_property = True
+    rental.number_of_rooms_for_rent = 2
+    session.commit()
+
+    rv = client.post(
+        "/registrations:query",
+        json={"registrationNumbers": ["H466000001"]},
+        headers=auth_header_read_only,
+    )
+    assert_status(rv, HTTPStatus.OK)
+    data = assert_json_keys(rv, "items")
+    assert len(data["items"]) == 1
+
+    unit_details = data["items"][0]["unitDetails"]
+    assert unit_details["propertyType"] == "SINGLE_FAMILY_HOME"
+    assert unit_details["ownershipType"] == "OWN"
+    assert unit_details["rentalUnitSpaceType"] == "ENTIRE_HOME"
+    assert unit_details["hostResidence"] == "SAME_UNIT"
+    assert unit_details["isUnitOnPrincipalResidenceProperty"] is True
+    assert unit_details["numberOfRoomsForRent"] == 2
+    assert unit_details["parcelIdentifier"] == "PID-INT-001"
+    assert unit_details["businessLicense"] == "BL-INT-001"
+
+
+def test_query_host_unit_details_enum_values_and_oas_parity(
+    client, session, auth_header_read_only, integration_account_id
+):
+    """Verify OTHER/SHARED_ACCOMMODATION/PropertyType.name serialize cleanly and OAS enums match Python models."""
+    seeded = seed_serializable_host_registration(
+        session,
+        account_id=integration_account_id,
+        registration_number="H466000002",
+    )
+    reg = session.get(Registration, seeded["registration_id"])
+    rental = reg.rental_property
+    rental.property_type = PropertyType.CONDO_OR_APT
+    rental.ownership_type = RentalProperty.OwnershipType.OTHER
+    rental.space_type = RentalProperty.RentalUnitSpaceType.SHARED_ACCOMMODATION
+    session.commit()
+
+    rv = client.post(
+        "/registrations:query",
+        json={"registrationNumbers": ["H466000002"]},
+        headers=auth_header_read_only,
+    )
+    assert_status(rv, HTTPStatus.OK)
+    unit_details = rv.json["items"][0]["unitDetails"]
+    assert unit_details["propertyType"] == "CONDO_OR_APT"
+    assert unit_details["ownershipType"] == "OTHER"
+    assert unit_details["rentalUnitSpaceType"] == "SHARED_ACCOMMODATION"
+
+    # Guard against OAS/model enum drift when running inside the full monorepo checkout.
+    oas_path = Path(__file__).resolve().parents[4] / "docs" / "oas" / "registration-query.yaml"
+    if oas_path.exists():
+        oas = yaml.safe_load(oas_path.read_text(encoding="utf-8"))
+        schemas = oas["components"]["schemas"]
+        host_unit_props = schemas["HostUnitDetails"]["properties"]
+        assert set(host_unit_props["ownershipType"]["enum"]) == {e.name for e in RentalProperty.OwnershipType}
+        assert set(host_unit_props["rentalUnitSpaceType"]["enum"]) == {
+            e.name for e in RentalProperty.RentalUnitSpaceType
+        }
+        assert set(schemas["PropertyType"]["enum"]) == {e.name for e in PropertyType}
+        assert set(schemas["ApplicationStatus"]["enum"]) == {e.value for e in Application.Status}
+        assert set(schemas["ApplicationUnitDetails"]["properties"].keys()) == set(
+            ApplicationService.APPLICATION_UNIT_DETAIL_FIELDS
+        )
+
+
+def test_query_cdc_full_pagination_exhaustion_and_tiebreaker(
+    client, session, auth_header_export_pii, integration_account_id
+):
+    """CDC keyset pagination breaks ties on registration id ASC and exhausts with nextCursor=None."""
+    same_ts = datetime(2026, 7, 15, 10, 0, 0, tzinfo=timezone.utc)
+    seeded_nums = ["H466100001", "H466100002", "H466100003"]
+    for num in seeded_nums:
+        seeded = seed_serializable_host_registration(
+            session,
+            account_id=integration_account_id,
+            registration_number=num,
+        )
+        reg = session.get(Registration, seeded["registration_id"])
+        reg.updated_date = same_ts
+    session.commit()
+
+    collected: list[str] = []
+    cursor = None
+    for _ in range(10):
+        body: dict = {"limit": 1, "updatedSince": "2026-07-15T00:00:00Z"}
+        if cursor:
+            body["cursor"] = cursor
+        rv = client.post("/registrations:query", json=body, headers=auth_header_export_pii)
+        assert_status(rv, HTTPStatus.OK)
+        page = assert_json_keys(rv, "items", "nextCursor")
+        collected.extend(item["registrationNumber"] for item in page["items"])
+        cursor = page["nextCursor"]
+        if cursor is None:
+            break
+
+    assert cursor is None
+    for num in seeded_nums:
+        assert collected.count(num) == 1
+
+
+def test_query_expired_cursor_rejected(client, app, auth_header_export_pii):
+    """Expired cursor token is rejected with 400 Bad Request."""
+    import base64
+    import json
+
+    with app.app_context():
+        scope_hash = RegistrationService.compute_scope_hash(None, None)
+        payload = {
+            "version": 1,
+            "position": {"changed": "2026-01-01T00:00:00Z", "registrationId": 1},
+            "scopeHash": scope_hash,
+            "expiresAt": "2020-01-01T00:00:00Z",
+        }
+        raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        b64 = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+        expired_cursor = f"{b64}.{RegistrationService._sign_cursor_payload(b64)}"  # pylint: disable=protected-access
+
+    rv = client.post(
+        "/registrations:query",
+        json={"cursor": expired_cursor},
+        headers=auth_header_export_pii,
+    )
+    assert_status(rv, HTTPStatus.BAD_REQUEST)
+    assert "expired" in rv.json.get("message", "").lower()

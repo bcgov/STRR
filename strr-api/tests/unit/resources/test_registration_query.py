@@ -143,6 +143,11 @@ def host_registration(session, test_user):
         parcel_identifier="001-234-567",
         local_business_licence="BL-2026-001",
         property_type=PropertyType.CONDO_OR_APT,
+        ownership_type=RentalProperty.OwnershipType.OWN,
+        space_type=RentalProperty.RentalUnitSpaceType.ENTIRE_HOME,
+        host_residence=RentalProperty.HostResidence.SAME_UNIT,
+        is_unit_on_principal_residence_property=True,
+        number_of_rooms_for_rent=2,
         address=address_host,
         contacts=[prop_contact_host],
         property_manager=pm,
@@ -668,3 +673,24 @@ def test_v1_registration_query_routes(client, jwt, host_registration, path, meth
     assert rv.status_code == HTTPStatus.OK
     assert len(rv.json["items"]) == 1
     assert rv.json["items"][0]["registrationNumber"] == "H123456789"
+
+
+def test_host_query_includes_unit_details_expansion_fields(client, jwt, host_registration):
+    """REGBACKLOG-466: POST /registrations:query returns all 5 expanded unitDetails fields for HOST."""
+    headers = create_header(
+        jwt,
+        roles=[],
+        username="oauth-client",
+        additional_claims={"scope": EXPORT_SCOPE},
+    )
+    rv = client.post("/v1/registrations:query", json={"limit": 10}, headers=headers)
+    assert rv.status_code == HTTPStatus.OK
+    host_items = [i for i in rv.json["items"] if i["registrationNumber"] == "H123456789"]
+    assert len(host_items) == 1
+    unit_details = host_items[0]["unitDetails"]
+    assert unit_details["propertyType"] == "CONDO_OR_APT"
+    assert unit_details["ownershipType"] == "OWN"
+    assert unit_details["rentalUnitSpaceType"] == "ENTIRE_HOME"
+    assert unit_details["hostResidence"] == "SAME_UNIT"
+    assert unit_details["isUnitOnPrincipalResidenceProperty"] is True
+    assert unit_details["numberOfRoomsForRent"] == 2
