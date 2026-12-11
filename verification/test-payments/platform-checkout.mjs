@@ -153,7 +153,9 @@ export async function verifyPaidApplication(page, result, dashboard) {
   await Promise.any([fixtureHeading.waitFor({ state: 'visible', timeout: 30000 }), notFound.waitFor({ state: 'visible', timeout: 30000 })]).catch(() => {})
   result.landing404 = await notFound.isVisible() || /(?:^|\b)(?:page not found|404 not found|404 [-–] page)/i.test(await page.locator('body').innerText())
   result.dashboardVisibleOnLanding = await fixtureHeading.isVisible()
-  result.returnedToCorrectApplication = result.actualReturnUrl === dashboard && result.dashboardVisibleOnLanding && !result.landing404
+  const settled = new URL(page.url())
+  result.settledReturnUrl = settled.origin + settled.pathname
+  result.returnedToCorrectApplication = result.settledReturnUrl === dashboard && result.dashboardVisibleOnLanding && !result.landing404
   await checkpoint(result)
   if (!result.returnedToCorrectApplication) {
     await page.goto(dashboard, { waitUntil: 'domcontentloaded' })
@@ -198,7 +200,7 @@ export async function verifyPaidApplication(page, result, dashboard) {
   expect(application.registration.businessDetails.legalName).toBe(result.testFixture)
   expect(application.header.paymentStatus).toBe('COMPLETED')
   expect(Number(application.header.paymentToken)).toBe(Number(result.invoiceId))
-  result.persistedApplication = { paymentStatus: application.header.paymentStatus, invoiceId: application.header.paymentToken }
+  result.persistedApplication = { applicationStatus: application.header.status, paymentStatus: application.header.paymentStatus, invoiceId: application.header.paymentToken }
   await expect(page.getByTestId('h1')).toContainText(result.testFixture, { timeout: 30000 })
   await expect(page.getByRole('button', { name: 'Download Receipt', exact: true })).toBeVisible()
   result.paymentResult = 'passed'
@@ -209,6 +211,19 @@ export async function verifyPaidApplication(page, result, dashboard) {
 
 // Creates one explicitly labelled non-production application through the UI.
 // A failed run retains the application/invoice IDs so checkout can be resumed.
+async function resumePayment(page, result, dashboard, accountOrigin) {
+  const [handoff] = await Promise.all([
+    page.waitForRequest(request => request.isNavigationRequest() && new URL(request.url()).origin === accountOrigin),
+    page.getByRole('button', { name: 'Pay Now', exact: true }).click()
+  ])
+  const [, action, invoice, encodedReturn] = new URL(handoff.url()).pathname.split('/')
+  expect(action).toBe('makepayment')
+  expect(invoice).toBe(String(result.invoiceId))
+  const target = new URL(decodeURIComponent(encodedReturn))
+  expect(target.origin).toBe(new URL(dashboard).origin)
+  return target
+}
+
 export async function preparePlatformCheckout(page, result, card) {
   const testName = 'REGBACKLOG-417 UAT Platform QA ' + process.env.GITHUB_RUN_ID
   const testEmail = 'strr-payment-qa@example.com'
@@ -279,15 +294,30 @@ export async function preparePlatformCheckout(page, result, card) {
   result.cancelReturnUrl = new URL(page.url()).origin + new URL(page.url()).pathname
   await checkpoint(result)
   result.stage = 'platform-resume-checkout'
-  const [handoff] = await Promise.all([
-    page.waitForRequest(request => request.isNavigationRequest() && new URL(request.url()).origin === accountOrigin),
-    page.getByRole('button', { name: 'Pay Now', exact: true }).click()
-  ])
-  const [, action, invoice, encodedReturn] = new URL(handoff.url()).pathname.split('/')
-  expect(action).toBe('makepayment')
-  expect(invoice).toBe(String(result.invoiceId))
-  const target = new URL(decodeURIComponent(encodedReturn))
-  expect(target.origin).toBe(new URL(dashboard).origin)
+  const cancelTarget = await resumePayment(page, result, dashboard, accountOrigin)
+  result.resumeCancelEncodedUrl = cancelTarget.origin + cancelTarget.pathname
+  await openTestGateway(page, result)
+  result.stage = 'cancel-resumed-payment'
+  await page.locator('#cancelButton').click()
+  await page.waitForURL(url => url.origin === accountOrigin && url.pathname.startsWith('/returnpayment/' + result.invoiceId + '/'), { timeout: 60000 })
+  await expect(page.getByText('Payment Cancelled', { exact: true })).toBeVisible()
+  const responseCount = result.applicationResponses.length
+  await page.getByText('Ok', { exact: true }).click()
+  await page.waitForURL(url => url.origin === new URL(dashboard).origin, { timeout: 60000 })
+  const cancelled = new URL(page.url())
+  result.resumeCancelReturnUrl = cancelled.origin + cancelled.pathname
+  const payNow = page.getByRole('button', { name: 'Pay Now', exact: true })
+  const errorPage = page.getByText(/\b404\b/).first()
+  await Promise.any([payNow.waitFor({ state: 'visible', timeout: 30000 }), errorPage.waitFor({ state: 'visible', timeout: 30000 })]).catch(() => {})
+  result.resumeCancelLanding404 = await errorPage.isVisible()
+  result.resumeCancelDashboard = await payNow.isVisible() && await page.getByTestId('h1').filter({ hasText: result.testFixture }).isVisible()
+  await checkpoint(result)
+  if (!result.resumeCancelDashboard) await page.goto(dashboard, { waitUntil: 'domcontentloaded' })
+  await expect(payNow).toBeVisible()
+  await expect.poll(() => result.applicationResponses.slice(responseCount).some(r => r.applicationStatus === 'PAYMENT_DUE' && r.paymentStatus === 'CREATED' && Number(r.invoiceId) === Number(result.invoiceId)), { timeout: 30000 }).toBe(true)
+  result.resumeCancelSameInvoiceUnpaid = true
+  result.stage = 'platform-resume-checkout'
+  const target = await resumePayment(page, result, dashboard, accountOrigin)
   result.encodedReturnUrl = target.origin + target.pathname
   result.correctReturnEncoded = target.href === dashboard
   page.on('response', response => {
@@ -297,13 +327,16 @@ export async function preparePlatformCheckout(page, result, card) {
   await checkpoint(result)
   await paySandboxCard(page, result, card)
   await verifyPaidApplication(page, result, dashboard)
+  result.stage = 'assert-actual-dashboard-returns'
+  expect(result.resumeCancelDashboard).toBe(true)
+  expect(result.resumeCancelLanding404).toBe(false)
   expect(result.correctReturnEncoded).toBe(true)
   expect(result.returnedToCorrectApplication).toBe(true)
 }
 
 // Only allowlisted synthetic transaction metadata is persisted before risky steps.
 export async function checkpoint(result) {
-  const keys = ['name', 'stage', 'testFixture', 'applicationNumber', 'invoiceId', 'initialStatus', 'encodedReturnUrl', 'actualReturnUrl', 'actualReturnStatus', 'landing404', 'dashboardVisibleOnLanding', 'recoveredManually', 'cancelReturnUrl',
+  const keys = ['name', 'stage', 'testFixture', 'applicationNumber', 'invoiceId', 'initialStatus', 'settledReturnUrl', 'resumeCancelEncodedUrl', 'resumeCancelReturnUrl', 'resumeCancelLanding404', 'resumeCancelDashboard', 'resumeCancelSameInvoiceUnpaid', 'encodedReturnUrl', 'actualReturnUrl', 'actualReturnStatus', 'landing404', 'dashboardVisibleOnLanding', 'recoveredManually', 'cancelReturnUrl',
     'checkoutOrigins', 'correctReturnEncoded', 'alreadyPaid', 'submissionAttempted', 'submissionCaptured', 'submissionStatus', 'gatewayTestModeVerified', 'amount', 'cardSubmittedAt',
     'cancellationConfirmedByPortal', 'cancelReturnedUnpaid', 'paymentResult', 'completedAt']
   await writeFile(`results/${result.name}-transaction-checkpoint.json`, JSON.stringify(

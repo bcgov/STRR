@@ -225,7 +225,7 @@ try {
       : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, sanitizeValues(item)])) : value
   const allowed = ['name', 'stage', 'result', 'error', 'deployedBefore', 'deployedAfter', 'authenticated',
     'authenticatedAccountSelected', 'checkoutFixtureVerified', 'testFixture', 'applicationNumber', 'invoiceId',
-    'actualReturnUrl', 'actualReturnQueryPresent', 'landing404', 'actualReturnStatus', 'encodedReturnUrl', 'cancelReturnUrl', 'recoveredManually', 'dashboardVisibleOnLanding', 'initialStatus', 'gatewayTestModeVerified', 'cancellationConfirmedByPortal', 'cancelReturnedUnpaid',
+    'settledReturnUrl', 'resumeCancelEncodedUrl', 'resumeCancelReturnUrl', 'resumeCancelLanding404', 'resumeCancelDashboard', 'resumeCancelSameInvoiceUnpaid', 'actualReturnUrl', 'actualReturnQueryPresent', 'landing404', 'actualReturnStatus', 'encodedReturnUrl', 'cancelReturnUrl', 'recoveredManually', 'dashboardVisibleOnLanding', 'initialStatus', 'gatewayTestModeVerified', 'cancellationConfirmedByPortal', 'cancelReturnedUnpaid',
     'checkoutOrigins', 'correctReturnEncoded', 'alreadyPaid', 'returnedToCorrectApplication', 'paymentResult', 'persistedAfterReload', 'persistedApplication', 'receipt']
   report.apps = report.apps.map(app => Object.fromEntries(allowed.filter(key => key in app).map(key => [key, app[key]])))
   const json = JSON.stringify(sanitizeValues(report), null, 2) + '\n'
