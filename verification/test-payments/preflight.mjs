@@ -200,6 +200,11 @@ try {
         if (app.name === 'platform') await preparePlatformCheckout(page, current, card)
         if (app.name === 'strata') await createStrataPayment(page, current, card)
         expect(current.receipt.result).toBe('passed')
+        current.deployedAfter = await captureBuild(context, app, expectedBuilds[app.name])
+        current.stage = 'verify-unassisted-customer-return'
+        expect(current.cancelReturn.expectedDashboard).toBe(true)
+        expect(current.paidReturn.expectedDashboard).toBe(true)
+        expect(current.correctReturnEncoded).toBe(true)
       }
       expect(current.browserErrorCount).toBe(0)
       expect(current.consoleErrorCount - (current.analyticsCspErrorCount || 0)).toBe(0)
@@ -226,7 +231,7 @@ try {
   const allowed = ['name', 'stage', 'result', 'error', 'deployedBefore', 'deployedAfter', 'authenticated',
     'authenticatedAccountSelected', 'checkoutFixtureVerified', 'testFixture', 'applicationNumber', 'invoiceId',
     'initialStatus', 'gatewayTestModeVerified', 'cancellationConfirmedByPortal', 'cancelReturnedUnpaid',
-    'checkoutOrigins', 'correctReturnEncoded', 'alreadyPaid', 'returnedToCorrectApplication', 'paymentResult', 'persistedAfterReload', 'persistedApplication', 'receipt']
+    'checkoutOrigins', 'correctReturnEncoded', 'platformDocuments', 'cancelReturn', 'paidReturn', 'encodedReturnPath', 'manualDashboardRecovery', 'manualCancelRecovery', 'alreadyPaid', 'returnedToCorrectApplication', 'paymentResult', 'persistedAfterReload', 'persistedApplication', 'receipt']
   report.apps = report.apps.map(app => Object.fromEntries(allowed.filter(key => key in app).map(key => [key, app[key]])))
   const json = JSON.stringify(sanitizeValues(report), null, 2) + '\n'
   await writeFile('results/preflight.json', json)
