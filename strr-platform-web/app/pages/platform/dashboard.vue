@@ -35,7 +35,7 @@ const getApplicationTodo = () => {
   }
   return getTodoApplication(
     '/platform/application',
-    '/platform/dashboard/' + application.value?.header.applicationNumber,
+    '/platform/dashboard',
     application.value?.header
   )
 }
