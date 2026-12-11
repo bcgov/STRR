@@ -8,7 +8,7 @@ Write the release notes once and reuse them in three places: the release's Jira 
 
 - **Whoever writes the notes:** builds them with the steps under "How to build each section" and hands them to the developer running the release. Jira is only read, with ACLI. Nothing in Jira is changed, including the release ticket.
 - **The developer running the release:** creates the release ticket, titled "PROD RELEASE - vX.Y.Z", fills in the Jira Release Ticket line, and pastes the notes into the ticket and the GitHub Release.
-- **Version bumps:** if a changed component still needs a new version, ask the developer running the release before opening the bump PR. The PR goes under the release ticket. The release ticket is only needed for this; the notes can be built without it.
+- **Version bumps:** if a changed component still needs a new version, ask the developer running the release before opening the bump PR. Don't put the release ticket on it.
 
 ## Generating the notes with Claude Code
 
@@ -18,7 +18,7 @@ From a clone of this repo, prompt:
 Create the release notes for vX.Y.Z since vA.B.C, using docs/release-notes-template.md.
 ```
 
-Add "Write them to {path}" to choose where the file goes. Claude follows this file: it reads Jira only with ACLI, includes only tickets in Ready for Prod or Closed, lists the tickets and PRs it left out, flags changed components without a new version, and asks before opening a version bump PR.
+Add "Write them to {path}" to choose where the file goes. Claude follows this file: it reads Jira only with ACLI, includes tickets in UAT, Ready for Prod or Closed plus the release ticket, lists the tickets and PRs it left out, flags changed components without a new version, and asks before opening a version bump PR.
 
 ## Writing rules
 
@@ -28,7 +28,8 @@ Add "Write them to {path}" to choose where the file goes. Claude follows this fi
 - Every Summary item links its Jira ticket or tickets, but not its PRs. A change with no ticket has no link in the Summary. PR numbers go in the Tickets Included and Pull Requests Included sections.
 - A change that affects several applications appears under each of them. Under each application, describe what that application gains.
 - Combine dependency-only and security bumps into one item per application, such as "Python security patches", rather than one item per bump.
-- Include only tickets in Ready for Prod or Closed. Leave out tickets in any other status, such as UAT, Under Review, In Progress or To Do, from every section, along with their Summary items and any PR that is only for left-out tickets. Never list the release ticket itself; it appears only in Release Information. A PR shared by included and left-out tickets stays in, listed under the included tickets only, and its left-out tickets are flagged because their code ships with it.
+- Include tickets in UAT, Ready for Prod or Closed. Leave out tickets in any other status, such as Under Review, In Progress or To Do, from every section, along with their Summary items and any PR that is only for left-out tickets.
+- The release ticket is the exception: always list it in Tickets Included with "(no PR)", whatever its status. It has no commits or PRs, so don't put it on any commit or PR, including version bumps. A PR shared by included and left-out tickets stays in, listed under the included tickets only, and its left-out tickets are flagged because their code ships with it.
 - Leave changes that don't reach a deployed service out of the Summary: CI workflows, test-only changes, docs and devcontainers. Their tickets and PRs still go in Tickets Included and Pull Requests Included. The exception is a workflow that staff use, such as a test email dispatch, which also goes in the Summary.
 - Versions are the exact target versions on `main` when the release branch is cut. Write them in backticks, such as `v1.2.3`, and the release branch too.
 
@@ -176,7 +177,7 @@ for d in strr-*-web strr-api queue_services/* jobs/*; do
 done
 ```
 
-If a component changed but its version didn't, it needs a patch bump before the release branch is cut. Ask the developer running the release first, then open the bump PR under the release ticket ("PROD RELEASE - vX.Y.Z"). To find that ticket, search Jira with ACLI; don't create it. The new versions go into the Summary and Services to Deploy sections.
+If a component changed but its version didn't, it needs a patch bump before the release branch is cut. Ask the developer running the release first, then open the bump PR. Don't put the release ticket on it, because the release ticket has no commits or PRs. The new versions go into the Summary and Services to Deploy sections.
 
 ### 3. Get the tickets and PRs for each commit
 
@@ -186,9 +187,9 @@ Do this for every commit from step 1, in the component folders and outside them.
 - **PR:** the `(#{pr})` at the end of a squash-merged subject. If there isn't one, run `gh api repos/bcgov/STRR/commits/{full sha}/pulls --jq '.[].number'`.
 - **Ticket title and status:** run `acli jira workitem view REGBACKLOG-{id} --fields summary,status`. This only reads from Jira and changes nothing.
 
-Keep tickets in Ready for Prod or Closed. Leave out tickets in any other status, such as UAT, Under Review, In Progress or To Do, and leave out the release ticket.
+Keep tickets in UAT, Ready for Prod or Closed, and flag the UAT ones to the developer running the release, because they aren't through testing yet. Leave out tickets in any other status, such as Under Review, In Progress or To Do. Always keep the release ticket ("PROD RELEASE - vX.Y.Z"), whatever its status; find it by searching Jira with ACLI, and don't create it.
 
-Left-out tickets whose code is on `main` still ship when the release branch is cut, so give the developer running the release a list of them, grouped by status, with the PRs and Summary items that were dropped. They decide whether to hold or revert the code, or to wait for the tickets to reach Ready for Prod and rebuild the notes. Versions stay as they are on `main`, because that's what deploys.
+Left-out tickets whose code is on `main` still ship when the release branch is cut, so give the developer running the release a list of them, grouped by status, with the PRs and Summary items that were dropped. They decide whether to hold or revert the code, or to wait for the tickets to move on and rebuild the notes. Versions stay as they are on `main`, because that's what deploys.
 
 ### 4. Find tickets with no matching commit
 
@@ -206,7 +207,7 @@ For each ticket that step 3 didn't find:
 - **Epic:** if the ticket is an epic whose child tickets are in this release, list it in Tickets Included with "(no PR)".
 - **No match:** if nothing ties the ticket to this release, don't add it. List it for the developer running the release, who decides whether it ships with "(no PR)", shipped earlier, or isn't done.
 
-The same status rules apply: only tickets in Ready for Prod or Closed go in the notes.
+The same status rules apply: tickets in UAT, Ready for Prod or Closed go in the notes.
 
 ### 5. Write the Summary of Changes items
 
