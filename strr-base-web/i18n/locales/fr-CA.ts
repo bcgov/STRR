@@ -170,7 +170,20 @@ export default {
     bcRegDashboard: 'Tableau de Bord des Registres de la CB'
   },
   links: {},
-  modal: {},
+  modal: {
+    error: {
+      applicationSubmit: {
+        renewalWindowNotOpen: {
+          title: 'Renouvellement pas encore disponible',
+          content: 'Vous pourrez renouveler votre inscription dès l’ouverture de la période de renouvellement.'
+        },
+        renewalWindowClosed: {
+          title: 'Période de renouvellement terminée',
+          content: 'Cette inscription ne peut plus être renouvelée.'
+        }
+      }
+    }
+  },
   words: {
     i: 'je',
     addresses: 'Adresses',

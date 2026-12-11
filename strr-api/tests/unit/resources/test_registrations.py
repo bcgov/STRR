@@ -833,6 +833,8 @@ def test_get_todos_with_submitted_renewal_recent_and_old(app, session, client, j
     response_json = rv.json
     assert response_json.get("todos") == []
 
+    # Last year's renewal, approved: it doesn't hide Renew in this window
+    recent_application.status = Application.Status.FULL_REVIEW_APPROVED
     recent_application.application_date = datetime.utcnow() - relativedelta(years=1) - timedelta(days=41)
     recent_application.save()
 
@@ -2913,6 +2915,96 @@ def test_search_registrations_review_renew_includes_registration_with_filed_rene
         assert registrations.get("registrations")[0].get("registrationNumber") == registration_number
 
 
+@pytest.mark.parametrize(
+    "newer_renewal_status, newer_renewal_decided",
+    [
+        (Application.Status.DRAFT.value, False),
+        (Application.Status.AUTO_APPROVED.value, False),
+        # Legacy flow: the examiner decision is on the newer renewal only.
+        (Application.Status.PROVISIONALLY_APPROVED.value, True),
+    ],
+)
+@patch("strr_api.services.strr_pay.create_invoice", return_value=MOCK_INVOICE_RESPONSE)
+def test_search_registrations_review_renew_keeps_older_provisional_renewal_after_newer_renewal(
+    mock_create_invoice, session, client, jwt, newer_renewal_status, newer_renewal_decided
+):
+    """Test that a registration whose older renewal awaits review is in Review Renew, and only there.
+
+    The examiner dashboard labels it Review Renew, so the Approved and Review filters mustn't return it.
+    """
+    from nanoid import generate
+
+    with open(CREATE_HOST_REGISTRATION_REQUEST) as f:
+        json_data = json.load(f)
+    headers = create_header(jwt, [PUBLIC_USER], "Account-Id")
+    headers["Account-Id"] = ACCOUNT_ID
+    rv = client.post("/applications", json=json_data, headers=headers)
+    assert HTTPStatus.OK == rv.status_code
+    application_number = rv.json.get("header").get("applicationNumber")
+
+    application = Application.find_by_application_number(application_number=application_number)
+    application.payment_status = PaymentStatus.COMPLETED.value
+    application.status = Application.Status.FULL_REVIEW
+    application.save()
+
+    staff_headers = create_header(jwt, [STRR_EXAMINER], "Account-Id")
+    rv = client.put(f"/applications/{application_number}/assign", headers=staff_headers)
+    assert HTTPStatus.OK == rv.status_code
+    status_update_request = {"status": Application.Status.FULL_REVIEW_APPROVED}
+    rv = client.put(f"/applications/{application_number}/status", json=status_update_request, headers=staff_headers)
+    assert HTTPStatus.OK == rv.status_code
+    registration_number = rv.json.get("header").get("registrationNumber")
+    registration = Registration.query.filter_by(registration_number=registration_number).one_or_none()
+    registration.decider_id = None
+    registration.save()
+
+    # Last year's renewal still awaits examination, and this year's renewal comes after it.
+    session.refresh(application)
+    newer_renewal_decider = application.reviewer_id if newer_renewal_decided else None
+    for offset, status, decider_id in (
+        (1, Application.Status.PROVISIONAL_REVIEW.value, None),
+        (2, newer_renewal_status, newer_renewal_decider),
+    ):
+        session.add(
+            Application(
+                application_json=application.application_json,
+                application_number=generate(alphabet="0123456789", size=14),
+                type=ApplicationType.RENEWAL.value,
+                registration_type=application.registration_type,
+                status=status,
+                registration_id=registration.id,
+                decider_id=decider_id,
+                application_date=application.application_date + timedelta(days=offset * 365),
+            )
+        )
+    session.commit()
+
+    # The dashboard's sub-status filters: Approved, Review + Approved, and Approved + Review Renew.
+    approved = "".join(
+        f"&approvalMethod={status.value}"
+        for status in (
+            Application.Status.PROVISIONALLY_APPROVED,
+            Application.Status.PROVISIONAL_REVIEW,
+            Application.Status.AUTO_APPROVED,
+            Application.Status.FULL_REVIEW_APPROVED,
+        )
+    )
+    for sub_status_params, expected in (
+        ("&reviewRenew=true", [registration_number]),
+        (f"{approved}&examinerReviewed=true", []),
+        (approved, []),
+        (f"{approved}&examinerReviewed=true&reviewRenew=true", [registration_number]),
+    ):
+        rv = client.get(
+            f"/registrations/search?recordNumber={registration_number}&status={RegistrationStatus.ACTIVE.value}"
+            f"{sub_status_params}",
+            headers=staff_headers,
+        )
+        assert rv.status_code == HTTPStatus.OK
+        registrations = rv.json.get("registrations")
+        assert [r.get("registrationNumber") for r in registrations] == expected, sub_status_params
+
+
 @patch("strr_api.services.strr_pay.create_invoice", return_value=MOCK_INVOICE_RESPONSE)
 def test_search_registrations_review_renew_excludes_registration_without_renewal(
     mock_create_invoice, session, client, jwt
@@ -3344,3 +3436,44 @@ def test_list_applications_bounded_query_count(mock_create_invoice, session, cli
 
     assert len(serialized_more) >= 6
     assert query_count[0] == first_count, f"Expected O(1) queries ({first_count}), got {query_count[0]}"
+
+
+@pytest.mark.parametrize(
+    "renewal_status",
+    [Application.Status.DRAFT.value, Application.Status.PAYMENT_DUE.value],
+)
+@patch("strr_api.services.strr_pay.create_invoice", return_value=MOCK_INVOICE_RESPONSE)
+def test_search_registrations_review_ignores_unfiled_renewal(mock_create_invoice, session, client, jwt, renewal_status):
+    """Test that an unfiled renewal doesn't take a provisional registration out of the Review filter."""
+    from nanoid import generate
+
+    application, registration, staff_headers = _create_approved_host_registration(client, jwt)
+
+    # The registration was provisionally approved and still awaits examination.
+    application.status = Application.Status.PROVISIONAL_REVIEW.value
+    application.decider_id = None
+    registration.decider_id = None
+    session.add(
+        Application(
+            application_json=application.application_json,
+            application_number=generate(alphabet="0123456789", size=14),
+            type=ApplicationType.RENEWAL.value,
+            registration_type=application.registration_type,
+            status=renewal_status,
+            registration_id=registration.id,
+            application_date=application.application_date + timedelta(days=365),
+        )
+    )
+    session.commit()
+
+    rv = client.get(
+        (
+            f"/registrations/search?approvalMethod={Application.Status.PROVISIONAL_REVIEW.value}"
+            f"&examinerReviewed=false&recordNumber={registration.registration_number}"
+            f"&status={RegistrationStatus.ACTIVE.value}"
+        ),
+        headers=staff_headers,
+    )
+    assert rv.status_code == HTTPStatus.OK
+    registrations = rv.json.get("registrations")
+    assert [r.get("registrationNumber") for r in registrations] == [registration.registration_number]

@@ -855,6 +855,50 @@ describe('Examiner Dashboard Page', () => {
       expect(wrapper.vm.getRegistrationSubStatus(reg)).toBe('Approved')
     })
 
+    // Newest application first, as the API sends them
+    it.each([
+      { renewalStatus: ApplicationStatus.DRAFT, decider: {}, expected: 'Review' },
+      { renewalStatus: ApplicationStatus.PAYMENT_DUE, decider: {}, expected: 'Review' },
+      { renewalStatus: ApplicationStatus.DRAFT, decider: { username: 'examiner1' }, expected: 'Approved' }
+    ])('shows $expected when a newer renewal is $renewalStatus', ({ renewalStatus, decider, expected }) => {
+      const reg = {
+        ...mockHostRegistration,
+        header: {
+          ...mockHostRegistration.header,
+          decider,
+          applications: [
+            { applicationType: 'renewal', applicationStatus: renewalStatus, decider: {} },
+            { applicationType: 'registration', applicationStatus: ApplicationStatus.PROVISIONAL_REVIEW, decider: {} }
+          ]
+        }
+      }
+
+      expect(wrapper.vm.getRegistrationSubStatus(reg)).toBe(expected)
+      expect(wrapper.vm.shouldShowRenewalBadge(reg)).toBe(false)
+    })
+
+    it.each([
+      { newer: ApplicationStatus.DRAFT, decider: {} },
+      { newer: ApplicationStatus.PAYMENT_DUE, decider: {} },
+      { newer: ApplicationStatus.AUTO_APPROVED, decider: {} },
+      { newer: ApplicationStatus.PROVISIONALLY_APPROVED, decider: { username: 'examiner1' } }
+    ])('shows Review Renew when an older renewal awaits review under a newer $newer renewal', ({ newer, decider }) => {
+      const reg = {
+        ...mockHostRegistration,
+        header: {
+          ...mockHostRegistration.header,
+          decider: {},
+          applications: [
+            { applicationType: 'renewal', applicationStatus: newer, decider },
+            { applicationType: 'renewal', applicationStatus: ApplicationStatus.PROVISIONAL_REVIEW, decider: {} }
+          ]
+        }
+      }
+
+      expect(wrapper.vm.getRegistrationSubStatus(reg)).toBe('Review Renew')
+      expect(wrapper.vm.shouldShowRenewalBadge(reg)).toBe(true)
+    })
+
     it('does not show Review Renew when latest status is not provisional queue status', () => {
       const reg = {
         ...mockHostRegistration,

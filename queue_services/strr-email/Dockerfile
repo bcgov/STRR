@@ -1,66 +1,83 @@
-# Using Python 3.14 (Bookworm is the 2026 stable Debian base)
-FROM python:3.14-bookworm
+FROM python:3.14-slim-bookworm AS builder_base
 
 USER root
 
-# Build Metadata
 ARG VCS_REF="missing"
 ARG BUILD_DATE="missing"
-ENV VCS_REF=${VCS_REF} \
-    BUILD_DATE=${BUILD_DATE} \
-    PORT=8080 \
-    # Python & Pip configurations
-    PYTHONFAULTHANDLER=1 \
-    PYTHONUNBUFFERED=1 \
-    PYTHONHASHSEED=random \
-    PYTHONDONTWRITEBYTECODE=1 \
-    PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    PIP_ROOT_USER_ACTION=ignore \
-    # Poetry 2.x configurations
-    POETRY_VERSION=2.3.2 \
-    POETRY_NO_INTERACTION=1 \
-    POETRY_SYSTEM_GIT_CLIENT=true \
-    POETRY_VIRTUALENVS_CREATE=false \
-    POETRY_CACHE_DIR='/var/cache/pypoetry' \
-    POETRY_HOME='/usr/local'
 
 LABEL org.label-schema.vcs-ref=${VCS_REF} \
       org.label-schema.build-date=${BUILD_DATE} \
       maintainer="bcros" \
       vendor="BCROS"
 
+ENV PYTHONFAULTHANDLER=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONHASHSEED=random \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_DEFAULT_TIMEOUT=100 \
+    PIP_ROOT_USER_ACTION=ignore \
+    POETRY_VERSION=2.3.2 \
+    POETRY_NO_INTERACTION=1 \
+    POETRY_SYSTEM_GIT_CLIENT=true \
+    POETRY_VIRTUALENVS_IN_PROJECT=true \
+    POETRY_CACHE_DIR='/var/cache/pypoetry' \
+    POETRY_HOME='/usr/local'
+
 SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
 
-# Install system dependencies and latest Poetry
+# git is needed for the git-sourced deps
 RUN apt-get update && apt-get upgrade -y \
     && apt-get install --no-install-recommends -y \
-       bash brotli build-essential curl gettext git libpq-dev wait-for-it \
+       build-essential \
+       curl \
+       git \
+       libpq-dev \
     && curl -sSL https://install.python-poetry.org | python3 - --version ${POETRY_VERSION} \
-    && apt-get purge -y --auto-remove -o APT::AutoRemove::RecommendsImportant=false \
     && apt-get clean -y && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /code
 
-# Create non-root user
-RUN groupadd -g 1000 -r web \
-    && useradd -d '/code' -g web -l -r -u 1000 web \
-    && chown web:web -R '/code'
+COPY ./poetry.lock ./pyproject.toml /code/
 
-# Copy dependency files first for layer caching
-COPY --chown=web:web ./poetry.lock ./pyproject.toml /code/
-
-# Install production dependencies only
-# In Poetry 2.x, '--only main' remains the standard for production
+# some deps are git or sdist only, so they have to build from source.
+# everything is pinned in poetry.lock
 RUN --mount=type=cache,target="$POETRY_CACHE_DIR" \
-    poetry config virtualenvs.create false \
-    && poetry install --only main --no-interaction --no-ansi --no-root
+    poetry install --only main --no-root --no-interaction --no-ansi # NOSONAR
 
-# Copy project source
-COPY --chown=web:web . /code
-RUN poetry install --only main
+# install the app itself too, it reads its own version from the package metadata
+COPY . /code
+RUN poetry install --only main --no-interaction --no-ansi # NOSONAR
 
-# Switch to non-root user
+# --- Final Runner Stage ---
+FROM python:3.14-slim-bookworm AS runner
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONFAULTHANDLER=1 \
+    PYTHONHASHSEED=random \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PORT=8080 \
+    PATH="/code/.venv/bin:$PATH" \
+    UID=1000 \
+    GID=1000
+
+# runtime libs for psycopg2 and weasyprint
+RUN apt-get update && apt-get upgrade -y \
+    && apt-get install --no-install-recommends -y \
+       libpango-1.0-0 \
+       libpangoft2-1.0-0 \
+       libpq5 \
+    && apt-get clean -y && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /code
+
+RUN groupadd -g "${GID}" -r web \
+    && useradd -d '/code' -g web -l -r -u "${UID}" web \
+    && chown web:web /code
+
+COPY --from=builder_base --chown=web:web /code /code
+
 USER web
 
-CMD gunicorn --bind 0.0.0.0:${PORT} --config /code/gunicorn_config.py wsgi:app
+CMD exec gunicorn --bind 0.0.0.0:${PORT} --config /code/gunicorn_config.py wsgi:app
