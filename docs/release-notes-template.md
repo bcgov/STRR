@@ -28,7 +28,7 @@ Add "Write them to {path}" to choose where the file goes. Claude follows this fi
 - Every Summary item links its Jira ticket or tickets, but not its PRs. A change with no ticket has no link in the Summary. PR numbers go in the Tickets Included and Pull Requests Included sections.
 - A change that affects several applications appears under each of them. Under each application, describe what that application gains.
 - Combine dependency-only and security bumps into one item per application, such as "Python security patches", rather than one item per bump.
-- Include only tickets in Ready for Prod or Closed. Leave out tickets in any other status, such as UAT, Under Review, In Progress or To Do, from every section, along with their Summary items and any PR that is only for left-out tickets. Never list the release ticket itself; it appears only in Release Information.
+- Include only tickets in Ready for Prod or Closed. Leave out tickets in any other status, such as UAT, Under Review, In Progress or To Do, from every section, along with their Summary items and any PR that is only for left-out tickets. Never list the release ticket itself; it appears only in Release Information. A PR shared by included and left-out tickets stays in, listed under the included tickets only, and its left-out tickets are flagged because their code ships with it.
 - Leave changes that don't reach a deployed service out of the Summary: CI workflows, test-only changes, docs and devcontainers. Their tickets and PRs still go in Tickets Included and Pull Requests Included. The exception is a workflow that staff use, such as a test email dispatch, which also goes in the Summary.
 - Versions are the exact target versions on `main` when the release branch is cut. Write them in backticks, such as `v1.2.3`, and the release branch too.
 
@@ -158,6 +158,12 @@ done
 
 A component with no commits is left out of the notes and isn't deployed.
 
+Then list the commits that touch none of those folders, such as CI workflows, `CODEOWNERS` and docs. They don't change what deploys, but their tickets and PRs go in Tickets Included and Pull Requests Included:
+
+```bash
+git log --no-merges --format='%h %s' $PREV..bcgov/main -- . ':!strr-*-web' ':!strr-api' ':!queue_services' ':!jobs'
+```
+
 ### 2. Check that every changed component has a new version
 
 ```bash
@@ -174,6 +180,8 @@ If a component changed but its version didn't, it needs a patch bump before the 
 
 ### 3. Get the tickets and PRs for each commit
 
+Do this for every commit from step 1, in the component folders and outside them.
+
 - **Ticket:** look for `REGBACKLOG-{id}` in the commit subject, the commit body (`git log -1 --format=%b {sha}`) and the PR description (`gh pr view {pr} --repo bcgov/STRR --json body --jq .body`). The PR description is the only place some tickets are named, and a PR can cover more than one ticket.
 - **PR:** the `(#{pr})` at the end of a squash-merged subject. If there isn't one, run `gh api repos/bcgov/STRR/commits/{full sha}/pulls --jq '.[].number'`.
 - **Ticket title and status:** run `acli jira workitem view REGBACKLOG-{id} --fields summary,status`. This only reads from Jira and changes nothing.
@@ -182,26 +190,44 @@ Keep tickets in Ready for Prod or Closed. Leave out tickets in any other status,
 
 Left-out tickets whose code is on `main` still ship when the release branch is cut, so give the developer running the release a list of them, grouped by status, with the PRs and Summary items that were dropped. They decide whether to hold or revert the code, or to wait for the tickets to reach Ready for Prod and rebuild the notes. Versions stay as they are on `main`, because that's what deploys.
 
-### 4. Write the Summary of Changes items
+### 4. Find tickets with no matching commit
+
+Some tickets are done in PRs whose commits don't name them, or have no PR of their own. Search Jira for every ticket in Ready for Prod or UAT:
+
+```bash
+acli jira workitem search --jql 'project = REGBACKLOG AND status in ("Ready for Prod", "UAT") ORDER BY key DESC' \
+  --fields "key,status,summary" --csv --paginate
+```
+
+For each ticket that step 3 didn't find:
+
+- **Read the ticket:** run `acli jira workitem view REGBACKLOG-{id} --fields summary,status,description,comment,issuelinks,parent`. Its description often lists its PRs.
+- **PR since `PREV`:** if a listed PR merged after `PREV`, the ticket is in this release. Assign the PR to it, even if the PR was "no ticket" in step 3. Ignore listed PRs that were closed without merging or that shipped in an earlier release.
+- **Epic:** if the ticket is an epic whose child tickets are in this release, list it in Tickets Included with "(no PR)".
+- **No match:** if nothing ties the ticket to this release, don't add it. List it for the developer running the release, who decides whether it ships with "(no PR)", shipped earlier, or isn't done.
+
+The same status rules apply: only tickets in Ready for Prod or Closed go in the notes.
+
+### 5. Write the Summary of Changes items
 
 1. Group the commits for each application by ticket. One ticket becomes one item, even if it took several PRs.
 2. Write the title as the outcome, such as "Email Confirmation Flow". Avoid the commit's wording, such as "feat(ui): add confirm email".
 3. Write the description from the ticket's summary and the PR description. Say who benefits and what they can now do, or what no longer goes wrong.
 4. Combine changes with no ticket that only bump dependencies or pins into one security-and-dependency item for that application.
 
-### 5. Build the Services to Deploy list
+### 6. Build the Services to Deploy list
 
 Fill in the version on `main` for every component that has commits since `PREV`, and delete the lines for components with none. The list follows the order of the table above: the API and UIs, then the queue services, then the jobs.
 
-### 6. Build the Tickets Included list
+### 7. Build the Tickets Included list
 
 List every ticket, one per line, newest first. Each line starts with the ticket number and its Jira title, reworded into plain language where it needs it. It ends with the ticket's PRs in parentheses, across all components. A ticket that shipped without a PR of its own ends with "(no PR)".
 
 Include the tickets left out of the Summary, such as CI, test or docs work, so the developer can close them with the release.
 
-### 7. Build the Pull Requests Included list
+### 8. Build the Pull Requests Included list
 
-List every PR from step 3, newest first, including PRs with no ticket. Each line starts with the PR number and its title exactly as on GitHub. It ends with the tickets the PR is for in parentheses, or "(no ticket)". Mark a PR that hasn't merged yet with "(open)" after its number.
+List every PR from steps 3 and 4, newest first, including PRs with no ticket and PRs outside the component folders. Each line starts with the PR number and its title exactly as on GitHub. It ends with the tickets the PR is for in parentheses, or "(no ticket)". Mark a PR that hasn't merged yet with "(open)" after its number.
 
 ```bash
 gh pr view {pr} --repo bcgov/STRR --json number,state,title,body \
