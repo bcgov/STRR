@@ -6,7 +6,7 @@ Write the release notes once and reuse them in three places: the release's Jira 
 
 ## Who does what
 
-- **Whoever writes the notes:** builds them with the steps under "How to build each section" and hands them to the developer running the release. Jira is only read, with ACLI. Nothing in Jira is changed, including the release ticket.
+- **Whoever writes the notes:** builds them with the steps under "How to build each section" and hands them to the developer running the release. Jira is only read, with ACLI. Nothing in Jira is changed, including the release ticket. The one exception is step 10, which links the tickets to the release ticket only when the developer running the release asks for it.
 - **The developer running the release:** creates the release ticket, titled "PROD RELEASE - vX.Y.Z", fills in the Jira Release Ticket line, and pastes the notes into the ticket and the GitHub Release.
 - **Version bumps:** if a changed component still needs a new version, ask the developer running the release before opening the bump PR. Don't put the release ticket on it.
 
@@ -18,7 +18,7 @@ From a clone of this repo, prompt:
 Create the release notes for vX.Y.Z since vA.B.C, using docs/release-notes-template.md.
 ```
 
-Add "Write them to {path}" to choose where the file goes. Claude follows this file: it reads Jira only with ACLI, includes tickets in UAT, Ready for Prod or Closed plus the release ticket, lists the tickets and PRs it left out, flags changed components without a new version, and asks before opening a version bump PR.
+Add "Write them to {path}" to choose where the file goes. Claude follows this file: it reads Jira only with ACLI, includes tickets in UAT, Ready for Prod or Closed plus the release ticket, lists the tickets and PRs it left out, flags changed components without a new version, and asks before opening a version bump PR. It links the tickets to the release ticket in Jira only if you ask it to (step 10).
 
 ## Writing rules
 
@@ -274,3 +274,35 @@ gh pr view {pr} --repo bcgov/STRR --json number,state,title,body \
 ```
 
 A PR description sometimes mentions a ticket only in passing, such as "this runs after REGBACKLOG-494's migration". Check any PR that comes back with more than one ticket, and keep only the tickets it was done for.
+
+### 10. Optional: link the tickets to the release ticket
+
+Do this only when the developer running the release asks for it. It's the only step that changes Jira. Link each ticket in Tickets Included to the release ticket with the "Relates" type, as on [REGBACKLOG-421](https://hous-hpb.atlassian.net/browse/REGBACKLOG-421). Don't link the release ticket to itself, and change nothing else on any ticket.
+
+1. List the release ticket's current links, so you don't add a ticket that's already linked:
+
+   ```bash
+   acli jira workitem view REGBACKLOG-{release} --fields issuelinks --json > links-before.json
+   ```
+
+2. Link one ticket as a test, then check it on both tickets in Jira before going on:
+
+   ```bash
+   acli jira workitem link create --out REGBACKLOG-{release} --in REGBACKLOG-{id} --type Relates --yes
+   ```
+
+3. Link the rest in one batch from a JSON file, one entry per ticket. Use JSON, not CSV: with ticket keys, `--from-csv` fails with "Issue does not exist", and `--type` can't be combined with either file option.
+
+   ```json
+   [{"inwardIssue": "REGBACKLOG-{id}", "outwardIssue": "REGBACKLOG-{release}", "type": "Relates"}]
+   ```
+
+   ```bash
+   acli jira workitem link create --from-json links.json --yes --ignore-errors
+   ```
+
+4. Check the result: the release ticket should have one "Relates" link for each other ticket in Tickets Included, with none missing, extra or duplicated. Save the output to a file before parsing it, because a slow reply can come back empty.
+
+   ```bash
+   acli jira workitem view REGBACKLOG-{release} --fields issuelinks --json > links-after.json
+   ```
