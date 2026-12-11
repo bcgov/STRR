@@ -150,18 +150,24 @@ export async function paySandboxCard(page, result, card) {
   await page.locator('#submitButton').click()
 }
 
+function safePlatformPath(url, result) {
+  const parts = url.pathname.split('/')
+  const safe = ['', 'en-CA', 'platform', 'dashboard', '404', 'error', String(result.applicationNumber)]
+  return parts.every(part => safe.includes(part)) ? url.pathname : 'other-platform-path'
+}
+
 async function inspectReturn(page, result, dashboard) {
   const expected = new URL(dashboard)
   await page.waitForURL(url => url.origin === expected.origin, { timeout: 90000 })
   const url = new URL(page.url())
-  const allowed = [expected.pathname, expected.pathname + '/' + result.applicationNumber]
-  const path = allowed.includes(url.pathname) ? url.pathname : 'other-platform-path'
+  const path = safePlatformPath(url, result)
   const errorText = page.getByText(/\b404\b|page (?:was |is )?not found/i).first()
   const header = page.getByTestId('h1').filter({ hasText: result.testFixture })
   await expect.poll(async () => await header.isVisible() || await errorText.isVisible(),
     { timeout: 30000 }).toBe(true).catch(() => {})
   const rendered404 = await errorText.isVisible()
-  return { path, rendered404, expectedDashboard: url.pathname === expected.pathname && await header.isVisible() && !rendered404 }
+  const goHomeVisible = await page.getByText('Go Home', { exact: true }).first().isVisible()
+  return { path, rendered404, goHomeVisible, expectedDashboard: url.pathname === expected.pathname && await header.isVisible() && !rendered404 }
 }
 
 export async function verifyPaidApplication(page, result, dashboard) {
@@ -296,18 +302,54 @@ export async function preparePlatformCheckout(page, result, card) {
   result.cancelReturnedUnpaid = result.cancelReturn.expectedDashboard
   result.cancelReturnUrl = new URL(page.url()).origin + new URL(page.url()).pathname
   await checkpoint(result)
+  await resumePlatformCheckout(page, result, card)
+}
+
+export async function recoverPriorUnpaidFixture(page, result, card) {
+  result.stage = 'verify-prior-unpaid-fixture'
+  result.applicationNumber = '16979588683039'
+  result.invoiceId = 774746
+  result.testFixture = 'REGBACKLOG-417 TEST Platform QA 48815980159'
+  const [response] = await Promise.all([
+    page.waitForResponse(response => {
+      const url = new URL(response.url())
+      return response.request().method() === 'GET' && response.ok() &&
+        url.origin === 'https://strr-api-test-166050292631.northamerica-northeast1.run.app' &&
+        url.pathname === '/applications' && url.searchParams.get('registrationType') === 'PLATFORM'
+    }),
+    page.goto('https://test.platform.shorttermrental.registry.gov.bc.ca/en-CA/platform/dashboard')
+  ])
+  const body = await response.json()
+  const application = body.applications.find(item => String(item.header.applicationNumber) === result.applicationNumber)
+  expect(application.registration.businessDetails.legalName).toBe(result.testFixture)
+  expect(application.header.status).toBe('PAYMENT_DUE')
+  expect(application.header.paymentStatus).toBe('CREATED')
+  expect(Number(application.header.paymentToken)).toBe(result.invoiceId)
+  await expect(page.getByTestId('h1')).toContainText(result.testFixture)
+  await expect(page.getByRole('button', { name: 'Pay Now', exact: true })).toBeVisible()
+  result.priorUnpaidFixtureVerified = true
+  observeCheckoutOrigins(page, result)
+  await checkpoint(result)
+  await resumePlatformCheckout(page, result, card)
+}
+
+async function resumePlatformCheckout(page, result, card) {
+  const dashboard = 'https://test.platform.shorttermrental.registry.gov.bc.ca/en-CA/platform/dashboard'
+  const accountOrigin = 'https://test.account.bcregistry.gov.bc.ca'
   result.stage = 'platform-resume-checkout'
   const [handoff] = await Promise.all([
     page.waitForRequest(request => request.isNavigationRequest() && new URL(request.url()).origin === accountOrigin),
     page.getByRole('button', { name: 'Pay Now', exact: true }).click()
   ])
   const [, action, invoice, encodedReturn] = new URL(handoff.url()).pathname.split('/')
+  result.stage = 'verify-resumed-invoice'
   expect(action).toBe('makepayment')
   expect(invoice).toBe(String(result.invoiceId))
-  const encodedTarget = decodeURIComponent(encodedReturn)
-  expect([dashboard, dashboard + '/' + result.applicationNumber]).toContain(encodedTarget)
-  result.encodedReturnPath = new URL(encodedTarget).pathname
-  result.correctReturnEncoded = encodedTarget === dashboard
+  result.stage = 'verify-resumed-return-origin'
+  const target = new URL(decodeURIComponent(encodedReturn))
+  expect(target.origin).toBe(new URL(dashboard).origin)
+  result.encodedReturnPath = safePlatformPath(target, result)
+  result.correctReturnEncoded = target.href === dashboard
   await checkpoint(result)
   await paySandboxCard(page, result, card)
   await verifyPaidApplication(page, result, dashboard)
@@ -316,7 +358,7 @@ export async function preparePlatformCheckout(page, result, card) {
 // Only allowlisted synthetic transaction metadata is persisted before risky steps.
 export async function checkpoint(result) {
   const keys = ['name', 'stage', 'testFixture', 'applicationNumber', 'invoiceId', 'initialStatus',
-    'checkoutOrigins', 'correctReturnEncoded', 'platformDocuments', 'cancelReturn', 'paidReturn', 'encodedReturnPath', 'manualDashboardRecovery', 'manualCancelRecovery', 'alreadyPaid', 'submissionAttempted', 'submissionCaptured', 'submissionStatus', 'gatewayTestModeVerified', 'amount', 'cardSubmittedAt',
+    'checkoutOrigins', 'priorUnpaidFixtureVerified', 'correctReturnEncoded', 'platformDocuments', 'cancelReturn', 'paidReturn', 'encodedReturnPath', 'manualDashboardRecovery', 'manualCancelRecovery', 'alreadyPaid', 'submissionAttempted', 'submissionCaptured', 'submissionStatus', 'gatewayTestModeVerified', 'amount', 'cardSubmittedAt',
     'cancellationConfirmedByPortal', 'cancelReturnedUnpaid', 'paymentResult', 'completedAt']
   await writeFile(`results/${result.name}-transaction-checkpoint.json`, JSON.stringify(
     Object.fromEntries(keys.filter(key => result[key] !== undefined).map(key => [key, result[key]])), null, 2) + '\n')

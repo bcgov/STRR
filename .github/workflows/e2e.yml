@@ -14,7 +14,7 @@ on:
         type: choice
         required: true
         default: read-only
-        options: [read-only, checkout]
+        options: [read-only, checkout, resume-checkout]
       expected_bundle_hashes:
         description: JSON object of deployed entry SHA256 hashes keyed by host, platform, strata
         type: string
@@ -48,7 +48,7 @@ jobs:
         env:
           PLAYWRIGHT_TEST_BCSC_USERNAME: ${{ secrets.PLAYWRIGHT_TEST_BCSC_USERNAME }}
           PLAYWRIGHT_TEST_BCSC_PASSWORD: ${{ secrets.PLAYWRIGHT_TEST_BCSC_PASSWORD }}
-          CYPRESS_CREDITCARD: ${{ inputs.mode == 'checkout' && secrets.CYPRESS_CREDITCARD || '' }}
+          CYPRESS_CREDITCARD: ${{ inputs.mode != 'read-only' && secrets.CYPRESS_CREDITCARD || '' }}
         run: node preflight.mjs
       - name: Upload sanitized results
         if: always()

@@ -1,7 +1,7 @@
 import { chromium, expect } from '@playwright/test'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
-import { loadTestCard, preparePlatformCheckout } from './platform-checkout.mjs'
+import { loadTestCard, preparePlatformCheckout, recoverPriorUnpaidFixture } from './platform-checkout.mjs'
 import { createStrataPayment } from './strata-checkout.mjs'
 import { createHostPayment } from './host-checkout.mjs'
 
@@ -49,12 +49,12 @@ const captureBuild = async (context, app, expected) => {
   return { entryPath, sha256, bytes: body.length }
 }
 try {
-  if (process.env.TEST_APP !== 'platform' || !['read-only', 'checkout'].includes(mode)) throw new Error('Select the Platform app only')
+  if (process.env.TEST_APP !== 'platform' || !['read-only', 'checkout', 'resume-checkout'].includes(mode)) throw new Error('Select the Platform app only')
   if (!username || !password) throw new Error('Required BCSC test credentials are not configured')
-  if (mode === 'checkout' && Number(process.env.GITHUB_RUN_ATTEMPT || '1') !== 1) throw new Error('Refusing checkout on a rerun; inspect existing invoices first')
+  if (mode !== 'read-only' && Number(process.env.GITHUB_RUN_ATTEMPT || '1') !== 1) throw new Error('Refusing checkout on a rerun; inspect existing invoices first')
   const expectedBuilds = JSON.parse(process.env.EXPECTED_BUNDLE_HASHES || '{}')
   for (const app of apps) if (!/^[a-f0-9]{64}$/.test(expectedBuilds[app.name] || '')) throw new Error('Expected deployed build hash missing')
-  const card = mode === 'checkout' ? loadTestCard(secrets) : undefined
+  const card = mode !== 'read-only' ? loadTestCard(secrets) : undefined
   report.sandboxCardFixtureUsable = Boolean(card)
   browser = await chromium.launch({ channel: 'chrome' })
   report.browserVersion = browser.version()
@@ -192,17 +192,18 @@ try {
       await expect.poll(() => Boolean(item.paymentAccount), { timeout: 30000 }).toBe(true)
       await Promise.all(pending)
       current.registrationFormLoaded = true
-      if (mode === 'checkout') {
+      if (mode !== 'read-only') {
         expect(current.accountFixtureSource).toBe('STRR_TEST_29')
         expect(current.checkoutFixtureVerified).toBe(true)
         expect(current.paymentAccount.paymentMethod).toBe('DIRECT_PAY')
         if (app.name === 'host') await createHostPayment(page, current, card)
-        if (app.name === 'platform') await preparePlatformCheckout(page, current, card)
+        if (mode === 'resume-checkout') await recoverPriorUnpaidFixture(page, current, card)
+        else if (app.name === 'platform') await preparePlatformCheckout(page, current, card)
         if (app.name === 'strata') await createStrataPayment(page, current, card)
         expect(current.receipt.result).toBe('passed')
         current.deployedAfter = await captureBuild(context, app, expectedBuilds[app.name])
         current.stage = 'verify-unassisted-customer-return'
-        expect(current.cancelReturn.expectedDashboard).toBe(true)
+        if (mode === 'checkout') expect(current.cancelReturn.expectedDashboard).toBe(true)
         expect(current.paidReturn.expectedDashboard).toBe(true)
         expect(current.correctReturnEncoded).toBe(true)
       }
@@ -231,7 +232,7 @@ try {
   const allowed = ['name', 'stage', 'result', 'error', 'deployedBefore', 'deployedAfter', 'authenticated',
     'authenticatedAccountSelected', 'checkoutFixtureVerified', 'testFixture', 'applicationNumber', 'invoiceId',
     'initialStatus', 'gatewayTestModeVerified', 'cancellationConfirmedByPortal', 'cancelReturnedUnpaid',
-    'checkoutOrigins', 'correctReturnEncoded', 'platformDocuments', 'cancelReturn', 'paidReturn', 'encodedReturnPath', 'manualDashboardRecovery', 'manualCancelRecovery', 'alreadyPaid', 'returnedToCorrectApplication', 'paymentResult', 'persistedAfterReload', 'persistedApplication', 'receipt']
+    'checkoutOrigins', 'priorUnpaidFixtureVerified', 'correctReturnEncoded', 'platformDocuments', 'cancelReturn', 'paidReturn', 'encodedReturnPath', 'manualDashboardRecovery', 'manualCancelRecovery', 'alreadyPaid', 'returnedToCorrectApplication', 'paymentResult', 'persistedAfterReload', 'persistedApplication', 'receipt']
   report.apps = report.apps.map(app => Object.fromEntries(allowed.filter(key => key in app).map(key => [key, app[key]])))
   const json = JSON.stringify(sanitizeValues(report), null, 2) + '\n'
   await writeFile('results/preflight.json', json)
