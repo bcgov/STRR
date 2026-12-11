@@ -1,0 +1,12 @@
+{
+  "project_id": "bcrbk9-test",
+  "project_number": "166050292631",
+  "email": {
+    "subscription": "strr-emailer-uat",
+    "push_endpoint": "https://strr-email-uat-5g4775umoq-nn.a.run.app",
+    "push_attributes": {},
+    "ack_deadline_seconds": 600,
+    "expiration_ttl": "",
+    "dlq_subscription": null
+  }
+}
