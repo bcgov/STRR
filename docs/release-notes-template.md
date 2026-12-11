@@ -90,7 +90,7 @@ _Delete each line whose component has no changes since the last release._
 - **Host UI:** `v{version}`
 - **Strata UI:** `v{version}`
 - **Platform UI:** `v{version}`
-- **Base UI Layer:** `v{version}`
+- **Base UI Layer:** `v{version}` (ships inside the UIs above; not deployed on its own)
 - **STRR Email Service:** `v{version}`
 - **STRR Pay Service:** `v{version}`
 - **Batch Permit Listener:** `v{version}`
@@ -253,6 +253,8 @@ The same status rules apply: tickets in UAT, Ready for Prod or Closed go in the 
 
 Fill in the version on `main` for every component that has commits since `PREV`, and delete the lines for components with none. The list follows the order of the table above: the API and UIs, then the queue services, then the jobs.
 
+The Base UI Layer isn't deployed on its own. Each UI pulls `strr-base-web` from `main` when it's built, and a UI's deploy workflow only runs when its own folder changes. So when `strr-base-web` has commits since `PREV`, also list every UI that step 5 found using the change, even if that UI has no commits of its own. Give its current version and mark it, for example: "**Host UI:** `v1.2.3` (rebuild for Base UI Layer changes)". Keep the Base UI Layer line, with its note that it ships inside the UIs.
+
 ### 7. Write the Deployment Notes
 
 Cover everything that ships, including changes for tickets left out of the notes.
@@ -264,6 +266,7 @@ Cover everything that ships, including changes for tickets left out of the notes
   `git diff --stat $PREV bcgov/main -- '*/devops/*'`
 - **Rollout notes:** search each PR description for vault values, LaunchDarkly flags, deploy order and "before merge" or "before deploy" steps.
 - **Migration image:** always include the note that the Production migration job's image comes from `:dev` by way of `:test`, so `:test` must be a build of `main`.
+- **Base layer rebuilds:** for each UI listed in Services to Deploy only for Base UI Layer changes, add a note under Before Deploying. The UI's version hasn't changed, so it needs a fresh build from `main`, by running its deploy workflow by hand, before it's promoted. Otherwise it keeps the old base layer.
 
 ### 8. Build the Tickets Included list
 
