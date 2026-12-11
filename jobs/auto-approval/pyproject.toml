@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "auto-approval"
-version = "1.0.0"
+version = "1.0.1"
 description = ""
 authors = []
 packages = [{include = "auto_approval", from = "src"}]
