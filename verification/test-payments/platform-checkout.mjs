@@ -28,7 +28,7 @@ export function observeApplication(page, result) {
   page.on('response', response => {
     const url = new URL(response.url())
     const applicationPath = '/applications/' + result.applicationNumber
-    if (url.origin !== 'https://strr-api-test-166050292631.northamerica-northeast1.run.app' ||
+    if (url.origin !== 'https://strr-api-uat-5g4775umoq-nn.a.run.app' ||
         ![applicationPath, applicationPath + '/payment-details'].includes(url.pathname)) return
     const entry = { status: response.status() }
     result.applicationResponses.push(entry)
@@ -49,7 +49,7 @@ export async function captureApplicationSubmission(page, result, submit) {
   if (!registrationType) throw new Error('Unsupported application checkout')
   let failure
   let claimed = false
-  await page.route(url => url.origin === 'https://strr-api-test-166050292631.northamerica-northeast1.run.app' &&
+  await page.route(url => url.origin === 'https://strr-api-uat-5g4775umoq-nn.a.run.app' &&
     url.pathname === '/applications', async route => {
     const request = route.request()
     if (request.method() !== 'POST') return route.continue()
@@ -97,7 +97,7 @@ const sandboxGateways = new Set(['https://checkout.bam.shift4api.net', 'https://
 
 function observeCheckoutOrigins(page, result) {
   const known = new Map([
-    ['https://test.platform.shorttermrental.registry.gov.bc.ca', 'platform'], ['https://test.account.bcregistry.gov.bc.ca', 'account-portal'],
+    ['https://uat.platform.shorttermrental.registry.gov.bc.ca', 'platform'], ['https://test.account.bcregistry.gov.bc.ca', 'account-portal'],
     ['https://paytestp.gov.bc.ca', 'paybc-test'], ['https://checkout.bam.shift4api.net', 'shift4'],
     ['https://web.na.bambora.com', 'bambora']
   ])
@@ -143,13 +143,27 @@ export async function paySandboxCard(page, result, card) {
 
 export async function verifyPaidApplication(page, result, dashboard) {
   result.stage = 'verify-payment-return'
-  await page.waitForURL(url => url.origin + url.pathname === dashboard, { timeout: 90000 })
-  await expect(page.getByTestId('h1')).toContainText(result.testFixture, { timeout: 30000 })
-  if (!result.alreadyPaid) result.returnedToCorrectApplication = true
+  const appOrigin = new URL(dashboard).origin
+  await page.waitForURL(url => url.origin === appOrigin, { timeout: 90000 })
+  const location = new URL(page.url())
+  result.actualReturnUrl = location.origin + location.pathname
+  result.actualReturnQueryPresent = Boolean(location.search)
+  const notFound = page.getByText(/^(?:404(?:\s|[-:]).*|404|page not found[.!]?|this page could not be found[.!]?)$/i).first()
+  const fixtureHeading = page.getByTestId('h1').filter({ hasText: result.testFixture })
+  await Promise.any([fixtureHeading.waitFor({ state: 'visible', timeout: 30000 }), notFound.waitFor({ state: 'visible', timeout: 30000 })]).catch(() => {})
+  result.landing404 = await notFound.isVisible() || /(?:^|\b)(?:page not found|404 not found|404 [-–] page)/i.test(await page.locator('body').innerText())
+  result.dashboardVisibleOnLanding = await fixtureHeading.isVisible()
+  result.returnedToCorrectApplication = result.actualReturnUrl === dashboard && result.dashboardVisibleOnLanding && !result.landing404
+  await checkpoint(result)
+  if (!result.returnedToCorrectApplication) {
+    await page.goto(dashboard, { waitUntil: 'domcontentloaded' })
+    result.recoveredManually = true
+  }
+  await expect(fixtureHeading).toBeVisible({ timeout: 30000 })
   result.stage = 'verify-receipt'
   const [response, download] = await Promise.all([
     page.waitForResponse(response => response.request().method() === 'GET' && response.url() ===
-      'https://strr-api-test-166050292631.northamerica-northeast1.run.app/applications/' + result.applicationNumber + '/payment/receipt', { timeout: 45000 }),
+      'https://strr-api-uat-5g4775umoq-nn.a.run.app/applications/' + result.applicationNumber + '/payment/receipt', { timeout: 45000 }),
     page.waitForEvent('download', { timeout: 45000 }),
     page.getByRole('button', { name: 'Download Receipt', exact: true }).click()
   ])
@@ -171,14 +185,15 @@ export async function verifyPaidApplication(page, result, dashboard) {
   const [appList] = await Promise.all([
     page.waitForResponse(response => {
       const url = new URL(response.url())
-      return response.request().method() === 'GET' && url.origin === 'https://strr-api-test-166050292631.northamerica-northeast1.run.app' &&
+      return response.request().method() === 'GET' && url.origin === 'https://strr-api-uat-5g4775umoq-nn.a.run.app' &&
         url.pathname === '/applications' && url.searchParams.get('registrationType') === 'PLATFORM'
     }, { timeout: 45000 }),
     page.reload({ waitUntil: 'domcontentloaded' })
   ])
   expect(appList.status()).toBe(200)
   const { applications } = await appList.json()
-  const application = applications[0]
+  const application = applications.find(item => String(item.header.applicationNumber) === String(result.applicationNumber))
+  expect(application).toBeDefined()
   expect(String(application.header.applicationNumber)).toBe(String(result.applicationNumber))
   expect(application.registration.businessDetails.legalName).toBe(result.testFixture)
   expect(application.header.paymentStatus).toBe('COMPLETED')
@@ -195,7 +210,7 @@ export async function verifyPaidApplication(page, result, dashboard) {
 // Creates one explicitly labelled non-production application through the UI.
 // A failed run retains the application/invoice IDs so checkout can be resumed.
 export async function preparePlatformCheckout(page, result, card) {
-  const testName = 'REGBACKLOG-417 TEST Platform QA ' + process.env.GITHUB_RUN_ID
+  const testName = 'REGBACKLOG-417 UAT Platform QA ' + process.env.GITHUB_RUN_ID
   const testEmail = 'strr-payment-qa@example.com'
   result.testFixture = testName
   result.stage = 'platform-contact-form'
@@ -240,7 +255,7 @@ export async function preparePlatformCheckout(page, result, card) {
   await captureApplicationSubmission(page, result,
     () => page.getByRole('button', { name: 'Submit & Pay', exact: true }).click())
   const pending = observeApplication(page, result)
-  const dashboard = 'https://test.platform.shorttermrental.registry.gov.bc.ca/en-CA/platform/dashboard'
+  const dashboard = 'https://uat.platform.shorttermrental.registry.gov.bc.ca/en-CA/platform/dashboard'
   const accountOrigin = 'https://test.account.bcregistry.gov.bc.ca'
   // Cancel at the observed test merchant before entering card fields.
   await openTestGateway(page, result)
@@ -271,16 +286,24 @@ export async function preparePlatformCheckout(page, result, card) {
   const [, action, invoice, encodedReturn] = new URL(handoff.url()).pathname.split('/')
   expect(action).toBe('makepayment')
   expect(invoice).toBe(String(result.invoiceId))
-  expect(decodeURIComponent(encodedReturn)).toBe(dashboard)
-  result.correctReturnEncoded = true
+  const target = new URL(decodeURIComponent(encodedReturn))
+  expect(target.origin).toBe(new URL(dashboard).origin)
+  result.encodedReturnUrl = target.origin + target.pathname
+  result.correctReturnEncoded = target.href === dashboard
+  page.on('response', response => {
+    const req = response.request()
+    if (req.isNavigationRequest() && req.frame() === page.mainFrame() && new URL(response.url()).origin === target.origin && result.actualReturnStatus === undefined) result.actualReturnStatus = response.status()
+  })
   await checkpoint(result)
   await paySandboxCard(page, result, card)
   await verifyPaidApplication(page, result, dashboard)
+  expect(result.correctReturnEncoded).toBe(true)
+  expect(result.returnedToCorrectApplication).toBe(true)
 }
 
 // Only allowlisted synthetic transaction metadata is persisted before risky steps.
 export async function checkpoint(result) {
-  const keys = ['name', 'stage', 'testFixture', 'applicationNumber', 'invoiceId', 'initialStatus',
+  const keys = ['name', 'stage', 'testFixture', 'applicationNumber', 'invoiceId', 'initialStatus', 'encodedReturnUrl', 'actualReturnUrl', 'actualReturnStatus', 'landing404', 'dashboardVisibleOnLanding', 'recoveredManually', 'cancelReturnUrl',
     'checkoutOrigins', 'correctReturnEncoded', 'alreadyPaid', 'submissionAttempted', 'submissionCaptured', 'submissionStatus', 'gatewayTestModeVerified', 'amount', 'cardSubmittedAt',
     'cancellationConfirmedByPortal', 'cancelReturnedUnpaid', 'paymentResult', 'completedAt']
   await writeFile(`results/${result.name}-transaction-checkpoint.json`, JSON.stringify(

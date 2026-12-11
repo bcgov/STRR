@@ -21,11 +21,11 @@ const sanitize = value => {
 }
 const apps = [
   { name: 'host', origin: 'https://test.host.shorttermrental.registry.gov.bc.ca', form: '/en-CA/application', dashboard: '/en-CA/dashboard', feeCount: 3 },
-  { name: 'platform', origin: 'https://test.platform.shorttermrental.registry.gov.bc.ca', form: '/en-CA/platform/application?override=true', dashboard: '/en-CA/platform/dashboard', feeCount: 3 },
+  { name: 'platform', origin: 'https://uat.platform.shorttermrental.registry.gov.bc.ca', form: '/en-CA/platform/application?override=true', dashboard: '/en-CA/platform/dashboard', feeCount: 3 },
   { name: 'strata', origin: 'https://test.stratahotel.shorttermrental.registry.gov.bc.ca', form: '/en-CA/strata-hotel/application', dashboard: '/en-CA/strata-hotel/dashboard', feeCount: 1 }
 ].filter(app => process.env.TEST_APP === 'all' || app.name === process.env.TEST_APP)
 const report = {
-  checkedAt: new Date().toISOString(), environment: 'test', mode,
+  checkedAt: new Date().toISOString(), environment: 'uat', mode,
   scope: 'Platform dashboard return after resuming a fresh synthetic sandbox invoice, with receipt and status after reload.',
   requestedApps: apps.map(app => app.name),
   harnessCommit: process.env.GITHUB_SHA, runId: process.env.GITHUB_RUN_ID,
@@ -46,7 +46,7 @@ const captureBuild = async (context, app, expected) => {
   const body = await entryResponse.body()
   const sha256 = createHash('sha256').update(body).digest('hex')
   expect(sha256).toBe(expected)
-  return { entryPath, sha256, bytes: body.length }
+  return { entryPath, sha256, bytes: body.length, buildId: /buildId:"([a-f0-9-]+)"/.exec(html)?.[1] }
 }
 try {
   if (process.env.TEST_APP !== 'platform' || !['read-only', 'checkout'].includes(mode)) throw new Error('Select the Platform app only')
@@ -116,7 +116,7 @@ try {
           else if (response.status() >= 400) recordAssetEvent(url, 'http-' + response.status())
         }
         if (!selectedAccountRequests.has(response.request())) return
-        if (url.hostname === 'strr-api-test-166050292631.northamerica-northeast1.run.app' && response.request().method() === 'GET' &&
+        if (url.hostname === 'strr-api-uat-5g4775umoq-nn.a.run.app' && response.request().method() === 'GET' &&
             ['/applications', '/registrations'].includes(url.pathname)) {
           item.dashboardRequests.push({ path: url.pathname, status: response.status() })
         }
@@ -134,7 +134,7 @@ try {
       const config = await page.evaluate(() => window.__NUXT__.config.public)
       expect(new URL(config.baseUrl).origin).toBe(app.origin)
       expect(new URL(config.payApiURL).hostname).toBe('pay-api-test-129641755850.northamerica-northeast1.run.app')
-      expect(new URL(config.strrApiURL).hostname).toBe('strr-api-test-166050292631.northamerica-northeast1.run.app')
+      expect(new URL(config.strrApiURL).hostname).toBe('strr-api-uat-5g4775umoq-nn.a.run.app')
       expect(new URL(config.paymentPortalUrl).hostname).toBe('test.account.bcregistry.gov.bc.ca')
       expect(new URL(config.keycloakAuthUrl).hostname).toBe('test.loginproxy.gov.bc.ca')
       current.publicConfigVerified = true
@@ -225,7 +225,7 @@ try {
       : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, sanitizeValues(item)])) : value
   const allowed = ['name', 'stage', 'result', 'error', 'deployedBefore', 'deployedAfter', 'authenticated',
     'authenticatedAccountSelected', 'checkoutFixtureVerified', 'testFixture', 'applicationNumber', 'invoiceId',
-    'initialStatus', 'gatewayTestModeVerified', 'cancellationConfirmedByPortal', 'cancelReturnedUnpaid',
+    'actualReturnUrl', 'actualReturnQueryPresent', 'landing404', 'actualReturnStatus', 'encodedReturnUrl', 'cancelReturnUrl', 'recoveredManually', 'dashboardVisibleOnLanding', 'initialStatus', 'gatewayTestModeVerified', 'cancellationConfirmedByPortal', 'cancelReturnedUnpaid',
     'checkoutOrigins', 'correctReturnEncoded', 'alreadyPaid', 'returnedToCorrectApplication', 'paymentResult', 'persistedAfterReload', 'persistedApplication', 'receipt']
   report.apps = report.apps.map(app => Object.fromEntries(allowed.filter(key => key in app).map(key => [key, app[key]])))
   const json = JSON.stringify(sanitizeValues(report), null, 2) + '\n'

@@ -4,11 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       app:
-        description: Deployed TEST app to verify
+        description: Deployed UAT Platform app to verify
         type: choice
         required: true
-        default: all
-        options: [all, host, platform, strata]
+        default: platform
+        options: [platform]
       mode:
         description: Read-only login checks or fresh synthetic sandbox checkout
         type: choice
@@ -43,7 +43,7 @@ jobs:
         run: npm ci --ignore-scripts --no-audit
       - name: Check runner Chrome
         run: google-chrome --version
-      - name: Verify the deployed TEST apps
+      - name: Verify the deployed UAT Platform app
         working-directory: verification/test-payments
         env:
           PLAYWRIGHT_TEST_BCSC_USERNAME: ${{ secrets.PLAYWRIGHT_TEST_BCSC_USERNAME }}
