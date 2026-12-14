@@ -30,7 +30,7 @@ Without a path, Claude asks where to write the notes. The skill, in `.claude/ski
 - Combine dependency-only and security bumps into one item per application, such as "Python security patches", rather than one item per bump.
 - Include tickets in UAT, Ready for Prod or Closed. Leave out tickets in any other status, such as Under Review, In Progress or To Do, from every section, along with their Summary items and any PR that is only for left-out tickets.
 - The release ticket is the exception: always list it in Tickets Included with "(no PR)", whatever its status. It has no commits or PRs, so don't put it on any commit or PR, including version bumps. A PR shared by included and left-out tickets stays in, listed under the included tickets only, and its left-out tickets are flagged because their code ships with it.
-- Leave changes that don't reach a deployed service out of the Summary: CI workflows, test-only changes, docs and devcontainers. Their tickets and PRs still go in Tickets Included and Pull Requests Included. The exception is a workflow that staff use, such as a test email dispatch, which also goes in the Summary.
+- Leave changes that don't reach a deployed service out of the Summary: CI workflows, test-only changes, docs and devcontainers. Their tickets and PRs still go in Tickets Included and Pull Requests Included. The exception is a workflow that staff use, such as a test email dispatch, which goes in the Summary under Staff Workflows.
 - Versions are the exact target versions on `main` when the release branch is cut. Write them in backticks, such as `v1.2.3`, and the release branch too.
 
 ## Template
@@ -81,6 +81,10 @@ Copy everything below the line. Replace each `{…}` and delete any application 
   - **{Title}:** {What this change fixes or enables.} ({ticket links})
 - **{Group title}:** {Service} (`v{version}`), {Service} (`v{version}`) {shared change, such as patched Python dependencies}. ({ticket links})
 
+### Staff Workflows
+
+- **{Workflow name}:** {What staff can now do with this GitHub Actions workflow, and in which environments.} ({ticket links})
+
 ## Services to Deploy
 
 _Delete each line whose component has no changes since the last release._
@@ -114,6 +118,10 @@ _Delete any subsection with nothing in it._
 ### Deploy Order
 
 - {Which component to deploy first, and what goes wrong otherwise.} ({ticket links})
+
+### After Deploying
+
+- **{Title}:** {What to run or check after the deploy, such as a backfill run or a check query, and what to expect.} ({ticket links})
 
 ### Database Migrations
 
@@ -176,8 +184,14 @@ Check `jobs/` and `queue_services/` for new folders before each release. Add any
 
 ### 1. Find what changed in each component
 
+List the components from `bcgov/main`, not the working tree, so a folder that's only on `main` isn't missed. Steps 1 and 2 both use this list:
+
 ```bash
-for d in strr-*-web strr-api queue_services/* jobs/*; do
+COMPONENTS=$( { git ls-tree -d --name-only bcgov/main | grep -E '^strr-(api|.+-web)$'; git ls-tree -d --name-only bcgov/main queue_services/ jobs/; } )
+```
+
+```bash
+for d in $COMPONENTS; do
   n=$(git log --oneline $PREV..bcgov/main -- "$d" | wc -l)
   [ "$n" -gt 0 ] && { echo "== $d"; git log --no-merges --format='  %h %s' $PREV..bcgov/main -- "$d"; }
 done
@@ -194,16 +208,29 @@ git log --no-merges --format='%h %s' $PREV..bcgov/main -- . ':!strr-*-web' ':!st
 ### 2. Check that every changed component has a new version
 
 ```bash
-for d in strr-*-web strr-api queue_services/* jobs/*; do
+for d in $COMPONENTS; do
   [ -z "$(git log -1 --format=%h $PREV..bcgov/main -- "$d")" ] && continue
-  f=$d/package.json; [ -f "$f" ] || f=$d/pyproject.toml
+  f=$d/package.json; git cat-file -e bcgov/main:$f 2>/dev/null || f=$d/pyproject.toml
   old=$(git show $PREV:$f 2>/dev/null | grep -m1 -E '^version *=|"version"' | sed -E 's/.*"([^"]+)".*/\1/')
   new=$(git show bcgov/main:$f | grep -m1 -E '^version *=|"version"' | sed -E 's/.*"([^"]+)".*/\1/')
   echo "$d $old -> $new"
 done
 ```
 
-If a component changed but its version didn't, it needs a patch bump before the release branch is cut. Ask the developer running the release first, then open the bump PR. Don't put the release ticket on it, because the release ticket has no commits or PRs. The new versions go into the Summary and Services to Deploy sections.
+Then check for changes merged after each component's last version bump:
+
+```bash
+for d in $COMPONENTS; do
+  [ -z "$(git log -1 --format=%h $PREV..bcgov/main -- "$d")" ] && continue
+  f=$d/package.json; git cat-file -e bcgov/main:$f 2>/dev/null || f=$d/pyproject.toml
+  bump=$(git log -1 --format=%H -G'^version *=|"version":' $PREV..bcgov/main -- "$f")
+  [ -n "$bump" ] && git log --no-merges --format="$d: %h %s" $bump..bcgov/main -- "$d"
+done
+```
+
+A change listed here ships under a version number that an earlier build already used. Ignore changes that don't reach the deployed service, such as tests or devcontainers.
+
+If a component changed but its version didn't, or it has changes after its last bump that reach the deployed service, it needs a patch bump before the release branch is cut. Ask the developer running the release first, then open the bump PR. Don't put the release ticket on it, because the release ticket has no commits or PRs. The new versions go into the Summary and Services to Deploy sections.
 
 ### 3. Get the tickets and PRs for each commit
 
@@ -221,7 +248,7 @@ Left-out tickets whose code is on `main` still ship when the release branch is c
 
 Commits and PR descriptions don't name every ticket. A ticket can name a PR that doesn't name it back, and some tickets have no PR of their own.
 
-First, read every ticket from step 3 with `acli jira workitem view REGBACKLOG-{id} --fields description,comment`. Look for its PRs, written as links (`/pull/{pr}`) or as numbers (`#{pr}`), even when other text comes right before the `#`. Check that each number is a bcgov/STRR PR. If the PR merged after `PREV` and was done for the ticket, add it to the ticket's PRs and the ticket to the PR's, even if the PR was "no ticket" in step 3. Leave out a PR the ticket only mentions in passing, for example as the cause of the bug, as an earlier attempt, or in a note about which build a fix was deployed in.
+First, read every ticket from step 3 with `acli jira workitem view REGBACKLOG-{id} --fields description,comment`. Look for its PRs, written as links (`/pull/{pr}`) or as numbers (`#{pr}`), even when other text comes right before the `#`. Check that each number is a bcgov/STRR PR merged into `main` (`gh pr view {pr} --repo bcgov/STRR --json baseRefName,mergedAt`). Ignore a PR merged into a feature branch: its changes reach `main` through the feature branch's own PR, which step 3 already found. If the PR merged after `PREV` and was done for the ticket, add it to the ticket's PRs and the ticket to the PR's, even if the PR was "no ticket" in step 3. A PR that still has no ticket also goes to a ticket whose work fixes or follows up on it. Leave out a PR the ticket only mentions in passing, for example as the cause of a bug when that PR already has its own ticket, as an earlier attempt, or in a note about which build a fix was deployed in.
 
 Then search Jira for every ticket in Ready for Prod or UAT:
 
@@ -233,7 +260,7 @@ acli jira workitem search --jql 'project = REGBACKLOG AND status in ("Ready for 
 For each ticket that step 3 didn't find:
 
 - **Read the ticket:** run `acli jira workitem view REGBACKLOG-{id} --fields summary,status,description,comment,issuelinks,parent`. Its description often lists its PRs.
-- **PR since `PREV`:** if a listed PR merged after `PREV`, the ticket is in this release. Assign the PR to it, even if the PR was "no ticket" in step 3. Ignore listed PRs that were closed without merging or that shipped in an earlier release.
+- **PR since `PREV`:** if a listed PR merged into `main` after `PREV`, the ticket is in this release. Assign the PR to it, even if the PR was "no ticket" in step 3. Ignore listed PRs that were closed without merging, merged into a feature branch, or shipped in an earlier release.
 - **Epic:** if the ticket is an epic whose child tickets are in this release, list it in Tickets Included with "(no PR)".
 - **No match, Ready for Prod:** list it in Tickets Included with "(no PR)". Ready for Prod means it's waiting for this release, even when no PR in it names the ticket. Flag it to the developer running the release, who can take it out if it shipped earlier.
 - **No match, UAT:** don't add it. List it for the developer running the release, who decides whether it ships with "(no PR)" or isn't done.
@@ -254,7 +281,7 @@ The same status rules apply: tickets in UAT, Ready for Prod or Closed go in the 
 
    Add an item under each UI that uses it, describe what users of that UI will see, and end the item with "This comes from the Base UI Layer." In the Base UI Layer item, name the UIs that use it. Leave out a UI whose own code turns off or replaces the change.
 6. State only what the code, a PR or a ticket shows, and give exact numbers, such as 6,399 rather than "about 6,400". Don't carry wording over from earlier notes without checking it.
-7. Check that every ticket in Tickets Included appears in at least one Summary item, unless it only changes CI, tests, docs or devcontainers. A ticket that another ticket's PR fixed goes on that item. Also check that every workflow staff use, such as a test email dispatch, has an item.
+7. Check that every ticket in Tickets Included appears in at least one Summary item, unless it only changes CI, tests, docs or devcontainers. A ticket that another ticket's PR fixed goes on that item. Also check that every change to a workflow staff use, such as the test email dispatch, has an item under Staff Workflows.
 
 ### 6. Build the Services to Deploy list
 
@@ -271,13 +298,14 @@ Cover everything that ships, including changes for tickets left out of the notes
   For each one that changes or deletes data, copy the lines it prints from the migration's own code (its `print` calls), and check them against its PR description. Leave out a line that can't appear, such as one for a value the migration already sets.
 - **Settings:** list the deploy settings that changed, then read each diff:
   `git diff --stat $PREV bcgov/main -- '*/devops/*'`
-- **Rollout notes:** search each PR description, and each ticket's Jira description and comments from step 4, for vault values, LaunchDarkly flags, deploy order, "before merge" or "before deploy" steps, and anything done by hand in DEV or TEST, such as a backfill run or access setup. A step done by hand in DEV and TEST usually has to be done in Production too, so add it to the Deployment Notes. Read tickets with no PR too: they can hold rollout steps that no PR mentions.
+- **Rollout notes:** search each PR description, and each ticket's Jira description and comments from step 4, for vault values, LaunchDarkly flags, deploy order, "before merge" or "before deploy" steps, and anything done by hand in DEV or TEST, such as a backfill run or access setup. A step done by hand in DEV and TEST usually has to be done in Production too, so add it to the Deployment Notes. Read tickets with no PR too: they can hold rollout steps that no PR mentions. Also read the release ticket's description and comments: they can hold release-day checks, such as a query to re-run before a delete migration and the count it expects.
+- **After deploying:** put steps to run after the deploy, such as a backfill run or a check query after a migration, under After Deploying, with what to expect.
 - **Migration image:** always include the note that the Production migration job's image comes from `:dev` by way of `:test`, so `:test` must be a build of `main`.
 - **Base layer rebuilds:** for each UI listed in Services to Deploy only for Base UI Layer changes, add a note under Before Deploying. The UI's version hasn't changed, so it needs a fresh build from `main`, by running its deploy workflow by hand, before it's promoted. Otherwise it keeps the old base layer.
 
 ### 8. Build the Tickets Included list
 
-List every ticket, one per line, newest first. Each line starts with the ticket number and its Jira title, with only small edits: drop prefixes such as `BUG:`, `CR -`, `[STRR]` or `feat(api):`, and fix spelling and capitalization. Keep the rest of the wording, so the title matches what people see in Jira. It ends with the ticket's PRs in parentheses, across all components. A ticket that shipped without a PR of its own ends with "(no PR)".
+List every ticket, one per line, newest first. Each line starts with the ticket number and its Jira title, with only small edits: drop prefixes such as `BUG:`, `CR -`, `[STRR]`, `[Security]`, `Tech Debt: M3:` or `feat(api):`, and fix spelling and capitalization. Keep the rest of the wording, so the title matches what people see in Jira. It ends with the ticket's PRs in parentheses, across all components. A ticket that shipped without a PR of its own ends with "(no PR)".
 
 Include the tickets left out of the Summary, such as CI, test or docs work, so the developer can close them with the release.
 
