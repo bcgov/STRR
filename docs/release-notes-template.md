@@ -144,8 +144,8 @@ The STRR API deploy runs these migrations, in this order:
 
 ## Pull Requests Included
 
-- PR [#{pr}](https://github.com/bcgov/STRR/pull/{pr}): {PR title, as on GitHub} ([REGBACKLOG-{id}](https://hous-hpb.atlassian.net/browse/REGBACKLOG-{id}))
-- PR [#{pr}](https://github.com/bcgov/STRR/pull/{pr}): {PR title, as on GitHub} (no ticket)
+- PR [#{pr}](https://github.com/bcgov/STRR/pull/{pr}): {PR title, as on GitHub, without its ticket tags} ([REGBACKLOG-{id}](https://hous-hpb.atlassian.net/browse/REGBACKLOG-{id}))
+- PR [#{pr}](https://github.com/bcgov/STRR/pull/{pr}): {PR title, as on GitHub, without its ticket tags} (no ticket)
 
 ---
 
@@ -328,7 +328,7 @@ Include the tickets left out of the Summary, such as CI, test or docs work, so t
 
 ### 9. Build the Pull Requests Included list
 
-List every PR from steps 3 and 4, newest first, including PRs with no ticket and PRs outside the component folders. Each line starts with the PR number and its title exactly as on GitHub. It ends with the tickets the PR is for in parentheses, or "(no ticket)". Mark a PR that hasn't merged yet with "(open)" after its number.
+List every PR from steps 3 and 4, newest first, including PRs with no ticket and PRs outside the component folders. Each line starts with the PR number and its title as on GitHub, minus any ticket tags, such as a trailing `(REGBACKLOG-503)` or a `REGBACKLOG-434` right after the prefix, because the linked tickets at the end replace them. Keep a ticket number that is part of the title's sentence, such as "print the REGBACKLOG-494 migration's result". The line ends with the tickets the PR is for in parentheses, or "(no ticket)". Mark a PR that hasn't merged yet with "(open)" after its number.
 
 ```bash
 gh pr view {pr} --repo bcgov/STRR --json number,state,title,body \
