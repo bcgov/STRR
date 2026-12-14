@@ -8,13 +8,13 @@
   "email": {
     "subscription": "strr-emailer-sub-dev",
     "push_endpoint": "https://strr-email-dev-i2rbretwta-nn.a.run.app",
-    "ack_deadline_seconds": 10,
+    "ack_deadline_seconds": 600,
     "expiration_ttl": "",
     "dlq_subscription": "strr-emailer-dlq-sub-dev"
   },
   "validation": {
-    "response_subscription": "strr-bulk-validation-response-dev-sub",
-    "push_endpoint": "https://batch-permit-listener-dev-382361722867.northamerica-northeast1.run.app/bulk-validation-response",
+    "response_subscription": null,
+    "push_endpoint": null,
     "eventarc_trigger": "bulk-permit-validation-trigger"
   }
 }

@@ -13,8 +13,7 @@ override_resource {
 }
 
 override_resource {
-  target = google_pubsub_subscription.bulk_validation_response[0]
-  values = { id = "projects/bcrbk9-dev/subscriptions/strr-bulk-validation-response-dev-sub" }
+  target = google_pubsub_subscription.bulk_validation_response
 }
 
 override_resource {
@@ -22,17 +21,15 @@ override_resource {
 }
 
 override_resource {
-  target = google_pubsub_subscription_iam_member.bulk_validation_response_subscriber[0]
+  target = google_pubsub_subscription_iam_member.bulk_validation_response_subscriber
 }
 
 override_resource {
   target = google_pubsub_topic.bulk_validation_response
-  values = { id = "projects/bcrbk9-dev/topics/strr-bulk-validation-response-dev" }
 }
 
 override_resource {
   target = google_pubsub_topic.bulk_validation_response_dlq
-  values = { id = "projects/bcrbk9-dev/topics/strr-bulk-validation-response-dlq-dev" }
 }
 
 run "preserve_dev_validation_pipeline" {
@@ -105,11 +102,29 @@ run "preserve_dev_validation_pipeline" {
 
   assert {
     condition = (
-      google_pubsub_subscription.bulk_validation_response[0].project == "bcrbk9-dev" &&
+      google_pubsub_topic.bulk_validation_response.name == "strr-bulk-validation-response-dev" &&
+      length(google_pubsub_subscription.bulk_validation_response) == 0 &&
+      length(google_pubsub_subscription_iam_member.bulk_validation_response_subscriber) == 0 &&
+      google_pubsub_topic_iam_member.bulk_validation_response_dlq_publisher.member == "serviceAccount:service-382361722867@gcp-sa-pubsub.iam.gserviceaccount.com"
+    )
+    error_message = "DEV has a dead-letter publisher but no response subscription or subscriber binding to import."
+  }
+}
+
+run "preserve_prod_response_delivery" {
+  command = plan
+  variables {
+    environment = "prod"
+  }
+
+  assert {
+    condition = (
+      google_pubsub_subscription.bulk_validation_response[0].project == "bcrbk9-prod" &&
+      google_pubsub_subscription.bulk_validation_response[0].name == "strr-bulk-validation-response-prod-sub" &&
       google_pubsub_subscription.bulk_validation_response[0].topic == google_pubsub_topic.bulk_validation_response.id &&
       google_pubsub_subscription.bulk_validation_response[0].dead_letter_policy[0].dead_letter_topic == google_pubsub_topic.bulk_validation_response_dlq.id &&
-      google_pubsub_subscription.bulk_validation_response[0].push_config[0].push_endpoint == "https://batch-permit-listener-dev-382361722867.northamerica-northeast1.run.app/bulk-validation-response" &&
-      google_pubsub_subscription.bulk_validation_response[0].push_config[0].oidc_token[0].service_account_email == "sa-pubsub@bcrbk9-dev.iam.gserviceaccount.com" &&
+      google_pubsub_subscription.bulk_validation_response[0].push_config[0].push_endpoint == "https://batch-permit-listener-prod-575122678722.northamerica-northeast1.run.app/bulk-validation-response" &&
+      google_pubsub_subscription.bulk_validation_response[0].push_config[0].oidc_token[0].service_account_email == "sa-pubsub@bcrbk9-prod.iam.gserviceaccount.com" &&
       google_pubsub_subscription.bulk_validation_response[0].push_config[0].attributes["x-goog-version"] == "v1"
     )
     error_message = "Validation results must retain their authenticated callback route and dedicated dead-letter topic."
@@ -133,9 +148,9 @@ run "preserve_dev_validation_pipeline" {
       google_pubsub_topic_iam_member.bulk_validation_response_dlq_publisher.role == "roles/pubsub.publisher" &&
       google_pubsub_subscription_iam_member.bulk_validation_response_subscriber[0].subscription == google_pubsub_subscription.bulk_validation_response[0].id &&
       google_pubsub_subscription_iam_member.bulk_validation_response_subscriber[0].role == "roles/pubsub.subscriber" &&
-      google_pubsub_topic_iam_member.bulk_validation_response_dlq_publisher.member == "serviceAccount:service-382361722867@gcp-sa-pubsub.iam.gserviceaccount.com" &&
+      google_pubsub_topic_iam_member.bulk_validation_response_dlq_publisher.member == "serviceAccount:service-575122678722@gcp-sa-pubsub.iam.gserviceaccount.com" &&
       google_pubsub_subscription_iam_member.bulk_validation_response_subscriber[0].member == google_pubsub_topic_iam_member.bulk_validation_response_dlq_publisher.member
     )
-    error_message = "Dead-letter permissions must stay on the DEV Pub/Sub service agent and validation resources."
+    error_message = "Dead-letter permissions must stay on the PROD Pub/Sub service agent and validation resources."
   }
 }

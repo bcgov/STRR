@@ -255,6 +255,11 @@ if args[0] == 'import' and os.environ.get('FAIL_IMPORT') == 'true':
                      {**self.resource(["update"]), "type": "google_pubsub_subscription"}):
             self.assertNotEqual(self.run_step("Check plan safety", [item]).returncode, 0)
 
+    def test_plan_previews_pending_imports(self):
+        pending = self.resource(["no-op"], importing=True)
+        result = self.run_step("Check plan safety", [pending], action="plan")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_apply_rejects_imports_deletions_replacements_and_other_projects(self):
         unsafe = [self.resource(actions) for actions in (["delete"], ["delete", "create"], ["create", "delete"], ["forget"])]
         unsafe += [self.resource(["no-op"], importing=True), self.resource(["update"], project="bcrbk9-test")]

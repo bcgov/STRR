@@ -33,6 +33,7 @@ run "preserve_dev_email_delivery" {
   assert {
     condition = (
       google_pubsub_subscription.emailer.project == "bcrbk9-dev" &&
+      google_pubsub_subscription.emailer.ack_deadline_seconds == 600 &&
       google_pubsub_topic.emailer.project == "bcrbk9-dev" &&
       google_pubsub_topic.emailer_dlq.project == "bcrbk9-dev" &&
       google_pubsub_subscription.emailer.push_config[0].push_endpoint == "https://strr-email-dev-i2rbretwta-nn.a.run.app" &&

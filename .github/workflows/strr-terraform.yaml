@@ -164,7 +164,7 @@ jobs:
           terraform -chdir="terraform/$TF_STACK" show -json tfplan | jq -e --arg action "$TF_ACTION" --arg project "$TF_PROJECT" '
             (.format_version | startswith("1.")) and .complete == true and .errored != true and
             all(.resource_changes[]? | select(.mode == "managed");
-              .change.importing == null and
+              ($action == "plan" or .change.importing == null) and
               (.change.actions == ["no-op"] or .change.actions == ["create"] or .change.actions == ["update"]) and
               all(.change.before, .change.after; .project == null or .project == $project) and
               ($action != "bootstrap" or .change.actions == ["no-op"] or

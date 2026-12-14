@@ -21,9 +21,9 @@ UAT email has its own topics, subscription and service in the TEST project.
 It uses a separate state at `strr/uat/email`. UAT's unconfigured batch resources and
 sandbox's unconfigured document/email resources are not provisioned here.
 
-Optional resources preserve existing differences: only DEV has an email DLQ receiver; TEST and
-sandbox have no response callback subscription configured here. TEST Eventarc is
-not configured. Sandbox/PROD trigger names are identified from their existing
+Only DEV has an email DLQ receiver. Only PROD has a batch response callback
+subscription to import. TEST has no Eventarc trigger.
+Sandbox/PROD trigger names are identified from their existing
 Eventarc transport topics; confirm their full trigger settings in a live plan
 before adoption. Eventarc retains ownership of its generated transport resources.
 Runtime identities, project IAM and dedicated log buckets remain under SRE ownership.
