@@ -221,7 +221,7 @@ Left-out tickets whose code is on `main` still ship when the release branch is c
 
 Commits and PR descriptions don't name every ticket. A ticket can name a PR that doesn't name it back, and some tickets have no PR of their own.
 
-First, read every ticket from step 3 with `acli jira workitem view REGBACKLOG-{id} --fields description,comment`. Look for its PRs, written as links (`/pull/{pr}`) or as bare numbers (`#{pr}`). Check that a bare number is a bcgov/STRR PR. If the PR merged after `PREV`, it belongs to that ticket: add it to the ticket's PRs and the ticket to the PR's, even if the PR was "no ticket" in step 3.
+First, read every ticket from step 3 with `acli jira workitem view REGBACKLOG-{id} --fields description,comment`. Look for its PRs, written as links (`/pull/{pr}`) or as numbers (`#{pr}`), even when other text comes right before the `#`. Check that each number is a bcgov/STRR PR. If the PR merged after `PREV`, it belongs to that ticket: add it to the ticket's PRs and the ticket to the PR's, even if the PR was "no ticket" in step 3.
 
 Then search Jira for every ticket in Ready for Prod or UAT:
 
