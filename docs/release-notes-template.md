@@ -221,7 +221,7 @@ Left-out tickets whose code is on `main` still ship when the release branch is c
 
 Commits and PR descriptions don't name every ticket. A ticket can name a PR that doesn't name it back, and some tickets have no PR of their own.
 
-First, read every ticket from step 3 with `acli jira workitem view REGBACKLOG-{id} --fields description,comment`. Look for its PRs, written as links (`/pull/{pr}`) or as numbers (`#{pr}`), even when other text comes right before the `#`. Check that each number is a bcgov/STRR PR. If the PR merged after `PREV`, it belongs to that ticket: add it to the ticket's PRs and the ticket to the PR's, even if the PR was "no ticket" in step 3.
+First, read every ticket from step 3 with `acli jira workitem view REGBACKLOG-{id} --fields description,comment`. Look for its PRs, written as links (`/pull/{pr}`) or as numbers (`#{pr}`), even when other text comes right before the `#`. Check that each number is a bcgov/STRR PR. If the PR merged after `PREV` and was done for the ticket, add it to the ticket's PRs and the ticket to the PR's, even if the PR was "no ticket" in step 3. Leave out a PR the ticket only mentions in passing, for example as the cause of the bug, as an earlier attempt, or in a note about which build a fix was deployed in.
 
 Then search Jira for every ticket in Ready for Prod or UAT:
 
@@ -244,8 +244,8 @@ The same status rules apply: tickets in UAT, Ready for Prod or Closed go in the 
 
 1. Group the commits for each application by ticket. One ticket becomes one item, even if it took several PRs.
 2. Write the title as the outcome, such as "Email Confirmation Flow". Avoid the commit's wording, such as "feat(ui): add confirm email".
-3. Write the description from the ticket's summary and the PR description. Say who benefits and what they can now do, or what no longer goes wrong.
-4. Combine changes with no ticket that only bump dependencies or pins into one security-and-dependency item for that application.
+3. Write the description from the ticket, the PR description and the PR's code. Read the diff for each application folder the PR touches, because a PR can change an application its description doesn't mention, such as a new error message. Say who benefits and what they can now do, or what no longer goes wrong.
+4. Combine changes with no ticket that only bump dependencies or pins into one security-and-dependency item for that application. A change with no ticket that users or staff would notice gets its own item, with no link.
 5. Check each change in `strr-base-web` for the UIs it reaches. The other UIs extend the base layer, so a change to a shared component, layout, store or composable ships in every UI that uses it, even when no commit touches that UI's folder. Search each UI's `app` folder for what changed, for example:
 
    ```bash
@@ -253,6 +253,8 @@ The same status rules apply: tickets in UAT, Ready for Prod or Closed go in the 
    ```
 
    Add an item under each UI that uses it, describe what users of that UI will see, and end the item with "This comes from the Base UI Layer." In the Base UI Layer item, name the UIs that use it. Leave out a UI whose own code turns off or replaces the change.
+6. State only what the code, a PR or a ticket shows, and give exact numbers, such as 6,399 rather than "about 6,400". Don't carry wording over from earlier notes without checking it.
+7. Check that every ticket in Tickets Included appears in at least one Summary item, unless it only changes CI, tests, docs or devcontainers. A ticket that another ticket's PR fixed goes on that item. Also check that every workflow staff use, such as a test email dispatch, has an item.
 
 ### 6. Build the Services to Deploy list
 
@@ -266,7 +268,7 @@ Cover everything that ships, including changes for tickets left out of the notes
 
 - **Migrations:** list the migrations added since `PREV`, in revision order:
   `git diff --name-only --diff-filter=A $PREV bcgov/main -- strr-api/migrations/versions`
-  For each one that changes or deletes data, copy the expected log line from its PR description.
+  For each one that changes or deletes data, copy the lines it prints from the migration's own code (its `print` calls), and check them against its PR description. Leave out a line that can't appear, such as one for a value the migration already sets.
 - **Settings:** list the deploy settings that changed, then read each diff:
   `git diff --stat $PREV bcgov/main -- '*/devops/*'`
 - **Rollout notes:** search each PR description, and each ticket's Jira description and comments from step 4, for vault values, LaunchDarkly flags, deploy order, "before merge" or "before deploy" steps, and anything done by hand in DEV or TEST, such as a backfill run or access setup. A step done by hand in DEV and TEST usually has to be done in Production too, so add it to the Deployment Notes. Read tickets with no PR too: they can hold rollout steps that no PR mentions.
@@ -275,7 +277,7 @@ Cover everything that ships, including changes for tickets left out of the notes
 
 ### 8. Build the Tickets Included list
 
-List every ticket, one per line, newest first. Each line starts with the ticket number and its Jira title, reworded into plain language where it needs it. It ends with the ticket's PRs in parentheses, across all components. A ticket that shipped without a PR of its own ends with "(no PR)".
+List every ticket, one per line, newest first. Each line starts with the ticket number and its Jira title, with only small edits: drop prefixes such as `BUG:`, `CR -`, `[STRR]` or `feat(api):`, and fix spelling and capitalization. Keep the rest of the wording, so the title matches what people see in Jira. It ends with the ticket's PRs in parentheses, across all components. A ticket that shipped without a PR of its own ends with "(no PR)".
 
 Include the tickets left out of the Summary, such as CI, test or docs work, so the developer can close them with the release.
 
@@ -289,6 +291,16 @@ gh pr view {pr} --repo bcgov/STRR --json number,state,title,body \
 ```
 
 A PR description sometimes mentions a ticket only in passing, such as "this runs after REGBACKLOG-494's migration". Check any PR that comes back with more than one ticket, and keep only the tickets it was done for.
+
+### Check the notes before handing them over
+
+- Every PR from step 1 is in Pull Requests Included, and every ticket from steps 3 and 4 is in Tickets Included.
+- The two lists agree: each PR's tickets match the PRs listed under those tickets.
+- Every ticket in Tickets Included that reaches a deployed service has a Summary item.
+- Every number and log line in the notes matches the code, a PR or a ticket.
+- The Deployment Notes include every step found in step 7, including steps done by hand in DEV and TEST.
+
+Then give the developer running the release the lists from steps 3 and 4: UAT tickets, left-out tickets, Ready for Prod tickets added with "(no PR)", and PRs left as "no ticket" that a ticket mentions in passing.
 
 ### 10. Optional: link the tickets to the release ticket
 
