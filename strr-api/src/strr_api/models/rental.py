@@ -1,5 +1,7 @@
 """Registration model."""
 
+# pylint: disable=too-many-lines
+
 from __future__ import annotations
 
 import logging
@@ -62,6 +64,8 @@ class Registration(Versioned, BaseModel):
     user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
     reviewer_id = db.Column("reviewer_id", db.Integer, db.ForeignKey("users.id"), nullable=True)
     decider_id = db.Column("decider_id", db.Integer, db.ForeignKey("users.id"), nullable=True)
+    # When decider_id was last set, so a renewal filed after it still counts as awaiting review
+    decision_date = db.Column("decision_date", db.DateTime(timezone=True), nullable=True)
 
     registration_json = db.Column(JSONB, nullable=True)
     registration_tsv = db.Column(
@@ -302,7 +306,7 @@ class Registration(Versioned, BaseModel):
         from strr_api.models.application import Application
 
         sub_status_conditions = []
-        needs_latest_app = bool(filter_criteria.approval_methods)
+        needs_latest_app = bool(filter_criteria.approval_methods) or bool(filter_criteria.noc_statuses)
         needs_renewal_regs = bool(filter_criteria.approval_methods) and filter_criteria.examiner_reviewed is not True
 
         latest_app = None
@@ -350,7 +354,7 @@ class Registration(Versioned, BaseModel):
                 )
             )
         if filter_criteria.noc_statuses:
-            sub_status_conditions.append(Registration.noc_status.in_(filter_criteria.noc_statuses))
+            sub_status_conditions.append(cls._noc_status_condition(filter_criteria.noc_statuses, latest_app))
         if filter_criteria.is_set_aside is True:
             sub_status_conditions.append(Registration.is_set_aside == db.true())
         if filter_criteria.review_renew is True:
@@ -728,11 +732,16 @@ class Registration(Versioned, BaseModel):
     def _review_renew_condition(cls, query):
         """Join the renewals awaiting review and return the query with the SQL condition for them.
 
-        A registration matches when both are true:
-        - no registration level decision exists
+        A registration matches when all are true:
         - one of its renewals is in the provisional review queue with no decision
+        - no examiner decision on the registration was made on or after the latest such renewal was submitted
+        - it has no NOC, which puts it in the NOC queue instead
 
-        The renewal is looked for among all of the registration's renewals, not only its latest application, so a
+        Each provisionally approved renewal needs its own review, so a decision made before the renewal was submitted,
+        such as last year's review or the approval of the original application, doesn't count. A decision made after
+        the latest renewal awaiting review covers any older one too.
+
+        The renewals are looked for among all of the registration's renewals, not only its latest application, so a
         newer renewal (even a draft) doesn't hide an older one that still awaits review.
         """
         # pylint: disable=import-outside-toplevel
@@ -740,7 +749,12 @@ class Registration(Versioned, BaseModel):
         from strr_api.models.application import Application
 
         pending_renewal_regs = (
-            select(Application.registration_id.label("registration_id"))
+            select(
+                Application.registration_id.label("registration_id"),
+                db.func.max(db.func.coalesce(Application.payment_completion_date, Application.application_date)).label(
+                    "submitted"
+                ),
+            )
             .where(
                 Application.registration_id.isnot(None),
                 Application.type == ApplicationType.RENEWAL.value,
@@ -752,13 +766,40 @@ class Registration(Versioned, BaseModel):
                 ),
                 Application.decider_id.is_(None),
             )
-            .distinct()
+            .group_by(Application.registration_id)
             .subquery("pending_renewal_regs")
         )
         query = query.outerjoin(pending_renewal_regs, pending_renewal_regs.c.registration_id == Registration.id)
         return query, db.and_(
-            Registration.decider_id.is_(None),
             pending_renewal_regs.c.registration_id.isnot(None),
+            Registration.noc_status.is_(None),
+            db.or_(
+                Registration.decider_id.is_(None),
+                Registration.decision_date.is_(None),
+                Registration.decision_date < pending_renewal_regs.c.submitted,
+            ),
+        )
+
+    @classmethod
+    def _noc_status_condition(cls, noc_statuses: list[str], latest_app):
+        """Build SQL condition for the NOC filter.
+
+        A registration matches when the registration itself has one of the NOC statuses, or when its latest filed
+        application, such as a renewal awaiting provisional review, has the matching application NOC status.
+        """
+        # pylint: disable=import-outside-toplevel
+        from strr_api.models.application import Application
+
+        application_noc_statuses = {
+            RegistrationNocStatus.NOC_PENDING.value: Application.Status.PROVISIONAL_REVIEW_NOC_PENDING.value,
+            RegistrationNocStatus.NOC_EXPIRED.value: Application.Status.PROVISIONAL_REVIEW_NOC_EXPIRED.value,
+        }
+        matching_application_statuses = [
+            application_noc_statuses[status] for status in noc_statuses if status in application_noc_statuses
+        ]
+        return db.or_(
+            Registration.noc_status.in_(noc_statuses),
+            latest_app.c.status.in_(matching_application_statuses),
         )
 
     @classmethod

@@ -1649,6 +1649,7 @@ def test_registration_status_update_sets_decider_id(app, session, client, jwt):
         registration = Registration.query.filter_by(id=registration_id).one_or_none()
         initial_decider_id = registration.decider_id
         assert initial_decider_id is not None
+        assert registration.decision_date is not None
 
         rv = client.put(f"/registrations/{registration_id}/assign", headers=staff_headers)
         assert HTTPStatus.OK == rv.status_code
@@ -1661,9 +1662,11 @@ def test_registration_status_update_sets_decider_id(app, session, client, jwt):
 
         registration = Registration.query.filter_by(id=registration_id).one_or_none()
         assert registration.decider_id is not None
+        assert registration.decision_date is not None
 
         assert response_json.get("header").get("decider") != {}
         assert response_json.get("header").get("decider").get("username") is not None
+        assert response_json.get("header").get("decisionDateTime") is not None
 
 
 @patch("strr_api.services.strr_pay.create_invoice", return_value=MOCK_INVOICE_RESPONSE)
@@ -2700,6 +2703,9 @@ def test_search_registrations_approval_method_uses_most_recent_application_only(
             application_date=application.application_date + timedelta(seconds=1),
         )
         session.add(renewal_app)
+        # The examiner reviewed the renewal on the registration after it was filed
+        registration.decision_date = renewal_app.application_date + timedelta(seconds=1)
+        session.add(registration)
         session.commit()
 
         # Filter for FULL_REVIEW_APPROVED - should NOT return this registration
@@ -3122,58 +3128,121 @@ def test_search_registrations_review_renew_excludes_when_latest_status_not_provi
         assert len(registrations.get("registrations")) == 0
 
 
+# Renewals awaiting review, as (days after the original application, days after that that it was paid), and when the
+# registration-level decision was made, in days after the original application
+@pytest.mark.parametrize(
+    "renewals, decided_after_days, in_review_renew",
+    [
+        # A decision before the renewal was submitted, such as the original approval, isn't its review
+        ([(365, 0)], 364, True),
+        # A decision on or after the renewal was submitted is its review
+        ([(365, 0)], 365, False),
+        ([(365, 0)], 400, False),
+        # A renewal started before the decision but paid after it was submitted after it
+        ([(300, 100)], 365, True),
+        # A decision after the latest renewal awaiting review covers an older one
+        ([(365, 0), (730, 0)], 731, False),
+        ([(365, 0), (730, 0)], 400, True),
+        # No decision time known
+        ([(365, 0)], None, True),
+    ],
+)
 @patch("strr_api.services.strr_pay.create_invoice", return_value=MOCK_INVOICE_RESPONSE)
-def test_search_registrations_review_renew_excludes_registration_with_decider(
-    mock_create_invoice, session, client, jwt
+def test_search_registrations_review_renew_counts_only_decisions_after_the_renewal(
+    mock_create_invoice, session, client, jwt, renewals, decided_after_days, in_review_renew
 ):
-    """Test that reviewRenew=true excludes registrations with a registration-level decider."""
+    """Test that reviewRenew=true counts a registration-level decision as a review only if made after the renewal.
+
+    The Approved filter returns the registration exactly when Review Renew doesn't.
+    """
     from nanoid import generate
 
-    with open(CREATE_HOST_REGISTRATION_REQUEST) as f:
-        json_data = json.load(f)
-        headers = create_header(jwt, [PUBLIC_USER], "Account-Id")
-        headers["Account-Id"] = ACCOUNT_ID
-        rv = client.post("/applications", json=json_data, headers=headers)
-        assert HTTPStatus.OK == rv.status_code
-        response_json = rv.json
-        application_number = response_json.get("header").get("applicationNumber")
+    application, registration, staff_headers = _create_approved_host_registration(client, jwt)
+    registration_number = registration.registration_number
+    session.refresh(application)
+    filed = application.application_date
+    for days, paid_after_days in renewals:
+        session.add(
+            Application(
+                application_json=application.application_json,
+                application_number=generate(alphabet="0123456789", size=14),
+                type=ApplicationType.RENEWAL.value,
+                registration_type=application.registration_type,
+                status=Application.Status.PROVISIONAL_REVIEW.value,
+                registration_id=registration.id,
+                application_date=filed + timedelta(days=days),
+                payment_completion_date=filed + timedelta(days=days + paid_after_days),
+            )
+        )
+    registration.decision_date = filed + timedelta(days=decided_after_days) if decided_after_days else None
+    session.add(registration)
+    session.commit()
 
-        application = Application.find_by_application_number(application_number=application_number)
-        application.payment_status = PaymentStatus.COMPLETED.value
-        application.status = Application.Status.FULL_REVIEW
-        application.save()
+    for sub_status_params, expected in (
+        ("&reviewRenew=true", in_review_renew),
+        (f"&approvalMethod={Application.Status.PROVISIONAL_REVIEW.value}&examinerReviewed=true", not in_review_renew),
+    ):
+        rv = client.get(
+            f"/registrations/search?recordNumber={registration_number}&status={RegistrationStatus.ACTIVE.value}"
+            f"{sub_status_params}",
+            headers=staff_headers,
+        )
+        assert rv.status_code == HTTPStatus.OK
+        registrations = rv.json.get("registrations")
+        assert [r.get("registrationNumber") for r in registrations] == ([registration_number] if expected else [])
+        for found in registrations:
+            assert found["header"]["applications"][0]["submittedDateTime"]
+            assert bool(found["header"].get("decisionDateTime")) == bool(decided_after_days)
 
-        staff_headers = create_header(jwt, [STRR_EXAMINER], "Account-Id")
-        rv = client.put(f"/applications/{application_number}/assign", headers=staff_headers)
-        assert HTTPStatus.OK == rv.status_code
-        status_update_request = {"status": Application.Status.FULL_REVIEW_APPROVED}
-        rv = client.put(f"/applications/{application_number}/status", json=status_update_request, headers=staff_headers)
-        assert HTTPStatus.OK == rv.status_code
-        response_json = rv.json
-        registration_number = response_json.get("header").get("registrationNumber")
-        registration = Registration.query.filter_by(registration_number=registration_number).one_or_none()
 
-        session.refresh(application)
-        renewal_app = Application(
+# An NOC on the registration, or on the renewal awaiting review, as (registration NOC, renewal status, NOC filter)
+@pytest.mark.parametrize(
+    "registration_noc, renewal_status, noc_filter",
+    [
+        (RegistrationNocStatus.NOC_PENDING, Application.Status.PROVISIONAL_REVIEW, "NOC_PENDING"),
+        (None, Application.Status.PROVISIONAL_REVIEW_NOC_PENDING, "NOC_PENDING"),
+        (None, Application.Status.PROVISIONAL_REVIEW_NOC_EXPIRED, "NOC_EXPIRED"),
+    ],
+)
+@patch("strr_api.services.strr_pay.create_invoice", return_value=MOCK_INVOICE_RESPONSE)
+def test_search_registrations_noc_includes_renewals_and_not_review_renew(
+    mock_create_invoice, session, client, jwt, registration_noc, renewal_status, noc_filter
+):
+    """Test that a registration with an NOC on it or on its renewal is in the NOC filter, and not in Review Renew."""
+    from nanoid import generate
+
+    application, registration, staff_headers = _create_approved_host_registration(client, jwt)
+    registration_number = registration.registration_number
+    session.refresh(application)
+    session.add(
+        Application(
             application_json=application.application_json,
             application_number=generate(alphabet="0123456789", size=14),
             type=ApplicationType.RENEWAL.value,
             registration_type=application.registration_type,
-            status=Application.Status.PROVISIONALLY_APPROVED.value,
+            status=renewal_status.value,
             registration_id=registration.id,
-            decider_id=None,
-            application_date=application.application_date + timedelta(seconds=1),
+            application_date=application.application_date + timedelta(days=365),
         )
-        session.add(renewal_app)
-        session.commit()
+    )
+    registration.decider_id = None
+    registration.noc_status = registration_noc
+    session.add(registration)
+    session.commit()
 
+    other_noc_filter = "NOC_EXPIRED" if noc_filter == "NOC_PENDING" else "NOC_PENDING"
+    for sub_status_params, expected in (
+        (f"&nocStatus={noc_filter}", [registration_number]),
+        (f"&nocStatus={other_noc_filter}", []),
+        ("&reviewRenew=true", []),
+    ):
         rv = client.get(
-            f"/registrations/search?reviewRenew=true&recordNumber={registration_number}&status={RegistrationStatus.ACTIVE.value}",
+            f"/registrations/search?recordNumber={registration_number}&status={RegistrationStatus.ACTIVE.value}"
+            f"{sub_status_params}",
             headers=staff_headers,
         )
         assert rv.status_code == HTTPStatus.OK
-        registrations = rv.json
-        assert len(registrations.get("registrations")) == 0
+        assert [r.get("registrationNumber") for r in rv.json.get("registrations")] == expected, sub_status_params
 
 
 def _create_approved_host_registration(client, jwt):

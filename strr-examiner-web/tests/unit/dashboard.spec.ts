@@ -650,16 +650,18 @@ describe('Examiner Dashboard Page', () => {
       expect(wrapper.vm.shouldShowRenewalBadge(reg)).toBe(false)
     })
 
-    it('returns false when review-renew conditions are met except registration has a decider', () => {
+    it('returns false when the registration was decided after the renewal was submitted', () => {
       const reg = {
         ...mockHostRegistration,
         header: {
           ...headerBase,
           decider: { username: 'examiner' },
+          decisionDateTime: '2026-06-02T00:00:00+00:00',
           applications: [
             {
               applicationType: 'renewal',
-              applicationStatus: ApplicationStatus.PROVISIONALLY_APPROVED
+              applicationStatus: ApplicationStatus.PROVISIONALLY_APPROVED,
+              submittedDateTime: '2026-06-01T00:00:00+00:00'
             }
           ]
         }
@@ -817,23 +819,73 @@ describe('Examiner Dashboard Page', () => {
       expect(wrapper.vm.getRegistrationSubStatus(reg)).toBe('Suspended')
     })
 
-    it('shows Approved instead of Review Renew when registration has a decider', () => {
+    // A registration-level decision only counts as the renewal's review if it was made on or after the latest
+    // renewal awaiting review was submitted
+    it.each([
+      { decisionDateTime: '2026-06-02T00:00:00+00:00', expected: 'Approved' },
+      { decisionDateTime: '2026-06-01T00:00:00+00:00', expected: 'Approved' },
+      { decisionDateTime: '2026-05-31T00:00:00+00:00', expected: 'Review Renew' },
+      { decisionDateTime: null, expected: 'Review Renew' }
+    ])('shows $expected when the registration was decided at $decisionDateTime', ({ decisionDateTime, expected }) => {
       const reg = {
         ...mockHostRegistration,
         header: {
           ...mockHostRegistration.header,
           decider: { username: 'examiner1' },
+          decisionDateTime,
           applications: [
             {
               applicationType: 'renewal',
               applicationStatus: ApplicationStatus.PROVISIONALLY_APPROVED,
+              applicationDateTime: '2026-05-01T00:00:00+00:00',
+              submittedDateTime: '2026-06-01T00:00:00+00:00',
+              decider: {}
+            },
+            {
+              applicationType: 'renewal',
+              applicationStatus: ApplicationStatus.PROVISIONAL_REVIEW,
+              applicationDateTime: '2025-05-01T00:00:00+00:00',
+              submittedDateTime: '2025-05-01T00:00:00+00:00',
               decider: {}
             }
           ]
         }
       }
 
-      expect(wrapper.vm.getRegistrationSubStatus(reg)).toBe('Approved')
+      expect(wrapper.vm.getRegistrationSubStatus(reg)).toBe(expected)
+    })
+
+    // An NOC on the registration or on its latest application puts it in the NOC queue, not Review Renew
+    it.each([
+      {
+        nocStatus: RegistrationNocStatus.NOC_PENDING,
+        renewalStatus: ApplicationStatus.PROVISIONAL_REVIEW,
+        expected: 'NOC - Pending'
+      },
+      {
+        nocStatus: undefined,
+        renewalStatus: ApplicationStatus.PROVISIONAL_REVIEW_NOC_PENDING,
+        expected: 'NOC - Pending'
+      },
+      {
+        nocStatus: undefined,
+        renewalStatus: ApplicationStatus.PROVISIONAL_REVIEW_NOC_EXPIRED,
+        expected: 'NOC - Expired'
+      }
+    ])('shows $expected for a $nocStatus registration with a $renewalStatus renewal', (
+      { nocStatus, renewalStatus, expected }
+    ) => {
+      const reg = {
+        ...mockHostRegistration,
+        nocStatus,
+        header: {
+          ...mockHostRegistration.header,
+          decider: {},
+          applications: [{ applicationType: 'renewal', applicationStatus: renewalStatus, decider: {} }]
+        }
+      }
+
+      expect(wrapper.vm.getRegistrationSubStatus(reg)).toBe(expected)
     })
 
     it('shows Approved instead of Review Renew when latest renewal application has a decider', () => {
