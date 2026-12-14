@@ -24,7 +24,7 @@ Without a path, Claude asks where to write the notes. The skill, in `.claude/ski
 
 - Use plain language and no emoji.
 - Each item says what the change fixes or enables for users or staff, not how the code changed.
-- Each item is one bullet: `**Title:** One or two sentences. ([REGBACKLOG-XXX](…))`.
+- Each item is one bullet: `**Title:** One short sentence. ([REGBACKLOG-XXX](…))`. Keep the sentence to about 20 words, saying what changed for users or staff. Leave details such as limits, field names, versions and edge cases to the ticket. A Base UI Layer item under a UI can add "This comes from the Base UI Layer." as a second sentence. Deployment Notes keep their full detail.
 - Every Summary item links its Jira ticket or tickets, but not its PRs. A change with no ticket has no link in the Summary. PR numbers go in the Tickets Included and Pull Requests Included sections.
 - A change that affects several applications appears under each of them. Under each application, describe what that application gains.
 - Combine dependency-only and security bumps into one item per application, such as "Python security patches", rather than one item per bump.
@@ -230,6 +230,17 @@ done
 
 A change listed here ships under a version number that an earlier build already used. Ignore changes that don't reach the deployed service, such as tests or devcontainers.
 
+Each UI builds in `strr-base-web` from `main`, so for each UI also list the base layer changes merged after that UI's last version bump, or since `PREV` if it has none:
+
+```bash
+for ui in $(echo "$COMPONENTS" | grep -E '^strr-.+-web$' | grep -vx 'strr-base-web'); do
+  bump=$(git log -1 --format=%H -G'"version":' $PREV..bcgov/main -- "$ui/package.json")
+  git log --no-merges --format="$ui: %h %s" ${bump:-$PREV}..bcgov/main -- strr-base-web
+done
+```
+
+If one of them reaches the UI, checked the same way as in step 5, and changes what the UI ships, the UI needs a patch bump too.
+
 If a component changed but its version didn't, or it has changes after its last bump that reach the deployed service, it needs a patch bump before the release branch is cut. Ask the developer running the release first, then open the bump PR. Don't put the release ticket on it, because the release ticket has no commits or PRs. The new versions go into the Summary and Services to Deploy sections.
 
 ### 3. Get the tickets and PRs for each commit
@@ -248,7 +259,7 @@ Left-out tickets whose code is on `main` still ship when the release branch is c
 
 Commits and PR descriptions don't name every ticket. A ticket can name a PR that doesn't name it back, and some tickets have no PR of their own.
 
-First, read every ticket from step 3 with `acli jira workitem view REGBACKLOG-{id} --fields description,comment`. Look for its PRs, written as links (`/pull/{pr}`) or as numbers (`#{pr}`), even when other text comes right before the `#`. Check that each number is a bcgov/STRR PR merged into `main` (`gh pr view {pr} --repo bcgov/STRR --json baseRefName,mergedAt`). Ignore a PR merged into a feature branch: its changes reach `main` through the feature branch's own PR, which step 3 already found. If the PR merged after `PREV` and was done for the ticket, add it to the ticket's PRs and the ticket to the PR's, even if the PR was "no ticket" in step 3. A PR that still has no ticket also goes to a ticket whose work fixes or follows up on it. Leave out a PR the ticket only mentions in passing, for example as the cause of a bug when that PR already has its own ticket, as an earlier attempt, or in a note about which build a fix was deployed in.
+First, read every ticket from step 3 with `acli jira workitem view REGBACKLOG-{id} --fields description,comment`. Look for its PRs, written as links (`/pull/{pr}`) or as numbers (`#{pr}`), even when other text comes right before the `#`. Check that each number is a bcgov/STRR PR merged into `main` (`gh pr view {pr} --repo bcgov/STRR --json baseRefName,mergedAt`). Ignore a PR merged into a feature branch: its changes reach `main` through the feature branch's own PR, which step 3 already found. If the PR merged after `PREV` and was done for the ticket, add it to the ticket's PRs and the ticket to the PR's, even if the PR was "no ticket" in step 3. A PR that still has no ticket also goes to a ticket whose own work fixes or finishes that PR, such as a ticket for fixes to a PR that had none. A PR that only builds on a ticket's finished work, such as a dependency update to settings the ticket put in place, stays "no ticket". Leave out a PR the ticket only mentions in passing, for example as the cause of a bug when that PR already has its own ticket, as an earlier attempt, or in a note about which build a fix was deployed in.
 
 Then search Jira for every ticket in Ready for Prod or UAT:
 
@@ -282,12 +293,19 @@ The same status rules apply: tickets in UAT, Ready for Prod or Closed go in the 
    Add an item under each UI that uses it, describe what users of that UI will see, and end the item with "This comes from the Base UI Layer." In the Base UI Layer item, name the UIs that use it. Leave out a UI whose own code turns off or replaces the change.
 6. State only what the code, a PR or a ticket shows, and give exact numbers, such as 6,399 rather than "about 6,400". Don't carry wording over from earlier notes without checking it.
 7. Check that every ticket in Tickets Included appears in at least one Summary item, unless it only changes CI, tests, docs or devcontainers. A ticket that another ticket's PR fixed goes on that item. Also check that every change to a workflow staff use, such as the test email dispatch, has an item under Staff Workflows.
+8. Check that every changed source file is covered. List the files each deployed component changed since `PREV`, leaving out tests:
+
+   ```bash
+   git diff --name-only $PREV bcgov/main -- $COMPONENTS ':!*/tests/*' ':!*.spec.ts' ':!*/test_*.py' ':!*.lock' ':!*pnpm-lock.yaml'
+   ```
+
+   Read the change to each file. A change that users or staff would notice needs a Summary item, even when no PR description or ticket mentions it, such as a new redirect after sign-in.
 
 ### 6. Build the Services to Deploy list
 
 Fill in the version on `main` for every component that has commits since `PREV`, and delete the lines for components with none. The list follows the order of the table above: the API and UIs, then the queue services, then the jobs.
 
-The Base UI Layer isn't deployed on its own. Each UI pulls `strr-base-web` from `main` when it's built, and a UI's deploy workflow only runs when its own folder changes. So when `strr-base-web` has commits since `PREV`, also list every UI that step 5 found using the change, even if that UI has no commits of its own. Give its current version and mark it, for example: "**Host UI:** `v1.2.3` (rebuild for Base UI Layer changes)". Keep the Base UI Layer line, with its note that it ships inside the UIs.
+The Base UI Layer isn't deployed on its own: each UI builds it in. Step 2 gives every UI that a base layer change reaches a new version, so each one is listed the normal way. Keep the Base UI Layer line, with its note that it ships inside the UIs.
 
 ### 7. Write the Deployment Notes
 
@@ -301,7 +319,6 @@ Cover everything that ships, including changes for tickets left out of the notes
 - **Rollout notes:** search each PR description, and each ticket's Jira description and comments from step 4, for vault values, LaunchDarkly flags, deploy order, "before merge" or "before deploy" steps, and anything done by hand in DEV or TEST, such as a backfill run or access setup. A step done by hand in DEV and TEST usually has to be done in Production too, so add it to the Deployment Notes. Read tickets with no PR too: they can hold rollout steps that no PR mentions. Also read the release ticket's description and comments: they can hold release-day checks, such as a query to re-run before a delete migration and the count it expects.
 - **After deploying:** put steps to run after the deploy, such as a backfill run or a check query after a migration, under After Deploying, with what to expect.
 - **Migration image:** always include the note that the Production migration job's image comes from `:dev` by way of `:test`, so `:test` must be a build of `main`.
-- **Base layer rebuilds:** for each UI listed in Services to Deploy only for Base UI Layer changes, add a note under Before Deploying. The UI's version hasn't changed, so it needs a fresh build from `main`, by running its deploy workflow by hand, before it's promoted. Otherwise it keeps the old base layer.
 
 ### 8. Build the Tickets Included list
 
@@ -325,6 +342,7 @@ A PR description sometimes mentions a ticket only in passing, such as "this runs
 - Every PR from step 1 is in Pull Requests Included, and every ticket from steps 3 and 4 is in Tickets Included.
 - The two lists agree: each PR's tickets match the PRs listed under those tickets.
 - Every ticket in Tickets Included that reaches a deployed service has a Summary item.
+- Every changed source file from step 5 is covered by a Summary item, or changes nothing users or staff would notice.
 - Every number and log line in the notes matches the code, a PR or a ticket.
 - The Deployment Notes include every step found in step 7, including steps done by hand in DEV and TEST.
 
