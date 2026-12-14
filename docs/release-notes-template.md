@@ -129,7 +129,7 @@ The STRR API deploy runs these migrations, in this order:
 
 | Migration | What it does | Ticket |
 | --- | --- | --- |
-| `{migration name}` | {What it changes} | {ticket link} |
+| `{migration file name, without .py or the revision ID}` | {What it changes} | {ticket link} |
 
 {For each migration that changes or deletes data: where it runs, and the line to expect in the `strr-api-db-migration-prod` log.}
 
