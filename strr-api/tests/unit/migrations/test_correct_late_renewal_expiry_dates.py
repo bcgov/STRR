@@ -27,19 +27,29 @@ def migration():
 
 @pytest.fixture
 def late_renewal(session, make_registration):  # noqa: F811  pylint: disable=redefined-outer-name
-    """Return a function that saves a registration expiring on the given day, and its listed move."""
+    """Return a function that saves a registration expiring on the given day, and its listed correction."""
 
     def _make(expiry_day=OLD_RULE, status=RegistrationStatus.ACTIVE):
         registration = make_registration(30)
-        registration.expiry_date = datetime.combine(expiry_day, datetime.min.time()).replace(
-            hour=23, minute=59, second=59
-        )
+        set_expiry(registration, expiry_day)
         registration.status = status
         registration.save()
-        move = (registration.id, registration.registration_number, OLD_RULE.isoformat(), CURRENT_RULE.isoformat())
-        return registration, move
+        correction = (registration.id, registration.registration_number, OLD_RULE.isoformat(), CURRENT_RULE.isoformat())
+        return registration, correction
 
     return _make
+
+
+@pytest.fixture
+def in_production(session, migration, monkeypatch):
+    """Run the migration's upgrade and downgrade as in Production, on the test session's connection."""
+    monkeypatch.setattr(migration, "running_in_production", lambda: True)
+    monkeypatch.setattr(migration.op, "get_bind", session.connection, raising=False)
+
+
+def set_expiry(registration, day):
+    """Set the registration's expiry to the stored time on the given day."""
+    registration.expiry_date = datetime.combine(day, datetime.min.time()).replace(hour=23, minute=59, second=59)
 
 
 def history_rows(session, registration_id):
@@ -48,20 +58,24 @@ def history_rows(session, registration_id):
     return session.execute(statement, {"id": registration_id}).all()
 
 
-def test_moves_expiry_and_records_history(session, migration, late_renewal):
-    """A listed registration still on its old-rule expiry is moved, and its old row is kept in its history."""
-    registration, move = late_renewal()
+def test_corrects_expiry_and_records_it(session, migration, late_renewal):
+    """A listed registration still on its old-rule expiry is corrected, kept in its history and recorded."""
+    registration, correction = late_renewal()
     version = registration.version
     history_before = history_rows(session, registration.id)
 
-    moved, kept = migration.move_expiry_dates(session.connection(), [move])
+    changed, kept = migration.correct_expiry_dates(session.connection(), [correction])
 
     session.refresh(registration)
-    assert (moved, kept) == (1, [])
+    assert (changed, kept) == (1, [])
     assert registration.expiry_date == datetime(2027, 3, 9, 23, 59, 59)
     assert registration.version == version + 1
     assert registration.modified_by_id is None
     assert history_rows(session, registration.id) == [*history_before, (version, datetime(2027, 1, 21, 23, 59, 59))]
+    recorded = session.execute(
+        text(f"SELECT old_expiry_date, new_expiry_date, version FROM {migration.CORRECTIONS_TABLE}")
+    ).all()
+    assert recorded == [(datetime(2027, 1, 21, 23, 59, 59), datetime(2027, 3, 9, 23, 59, 59), version + 1)]
 
 
 @pytest.mark.parametrize(
@@ -73,44 +87,61 @@ def test_moves_expiry_and_records_history(session, migration, late_renewal):
 )
 def test_keeps_changed_and_cancelled_registrations(session, migration, late_renewal, expiry_day, status, reason):
     """A listed registration whose expiry changed since the list was made, or that is cancelled, is kept."""
-    registration, move = late_renewal(expiry_day, status)
+    registration, correction = late_renewal(expiry_day, status)
     version = registration.version
 
-    moved, kept = migration.move_expiry_dates(session.connection(), [move, (-1, "H000000000", *move[2:])])
+    changed, kept = migration.correct_expiry_dates(
+        session.connection(), [correction, (-1, "H000000000", *correction[2:])]
+    )
 
     session.refresh(registration)
-    assert moved == 0
+    assert changed == 0
     assert kept == [f"{registration.id}/{registration.registration_number} ({reason})", "-1 (not found)"]
     assert (registration.expiry_date.date(), registration.version) == (expiry_day, version)
 
 
-def test_downgrade_only_moves_back_what_upgrade_changed(session, migration, late_renewal, monkeypatch, capsys):
-    """Upgrade then downgrade, in Production, puts back only the expiry dates the upgrade changed."""
-    changed, changed_move = late_renewal()
-    already_correct, already_correct_move = late_renewal(CURRENT_RULE)
-    version = already_correct.version
-    monkeypatch.setattr(migration, "LATE_RENEWALS", (changed_move, already_correct_move))
-    monkeypatch.setattr(migration, "running_in_production", lambda: True)
-    monkeypatch.setattr(migration.op, "get_bind", session.connection, raising=False)
+def test_downgrade_only_puts_back_what_upgrade_changed(
+    session, migration, late_renewal, in_production, monkeypatch, capsys
+):  # pylint: disable=unused-argument
+    """The downgrade puts back only the upgrade's own corrections that haven't changed since."""
+    corrected, corrected_listing = late_renewal()
+    by_hand, by_hand_listing = late_renewal()
+    set_expiry(by_hand, CURRENT_RULE)  # the same correction, made by hand before the migration
+    by_hand.save()
+    edited, edited_listing = late_renewal()
+    monkeypatch.setattr(migration, "LATE_RENEWALS", (corrected_listing, by_hand_listing, edited_listing))
+    migration.downgrade()  # the test database is already migrated, so drop the table for upgrade to create it
 
     migration.upgrade()
+    # changed after the upgrade corrected it; the app's versioning adds 1 to version, which the test session doesn't
+    session.execute(
+        text("UPDATE registrations SET status = 'SUSPENDED', version = version + 1 WHERE id = :id"), {"id": edited.id}
+    )
+    by_hand_version = by_hand.version
     migration.downgrade()
 
-    session.refresh(changed)
-    session.refresh(already_correct)
-    assert changed.expiry_date == datetime(2027, 1, 21, 23, 59, 59)
-    assert [expiry.date() for _, expiry in history_rows(session, changed.id)][-2:] == [OLD_RULE, CURRENT_RULE]
-    assert (already_correct.expiry_date.date(), already_correct.version) == (CURRENT_RULE, version)
-    assert "downgrade: changed the expiry date of 1 of 2 listed registrations" in capsys.readouterr().out
+    for registration in (corrected, by_hand, edited):
+        session.refresh(registration)
+    assert corrected.expiry_date.date() == OLD_RULE
+    assert (by_hand.expiry_date.date(), by_hand.version) == (CURRENT_RULE, by_hand_version)
+    assert edited.expiry_date.date() == CURRENT_RULE
+    out = capsys.readouterr().out
+    assert "upgrade: changed the expiry date of 2 of 3 registrations" in out
+    assert "downgrade: changed the expiry date of 1 of 2 registrations" in out
+    assert f"kept 1 registrations for follow-up: {edited.id}/{edited.registration_number} (SUSPENDED" in out
+    assert migration.CORRECTIONS_TABLE not in session.execute(text("SELECT tablename FROM pg_tables")).scalars().all()
 
 
 def test_skipped_outside_production(session, migration, late_renewal, monkeypatch, capsys):
-    """Outside Production the migration changes nothing and says so."""
-    registration, move = late_renewal()
-    monkeypatch.setattr(migration, "LATE_RENEWALS", (move,))
+    """Outside Production, downgrade and upgrade only drop and create the table, and say so."""
+    registration, correction = late_renewal()
+    monkeypatch.setattr(migration, "LATE_RENEWALS", (correction,))
+    monkeypatch.setattr(migration.op, "get_bind", session.connection, raising=False)
 
+    migration.downgrade()
     migration.upgrade()
 
     session.refresh(registration)
     assert registration.expiry_date.date() == OLD_RULE
-    assert "not Production, so no expiry dates changed" in capsys.readouterr().out
+    assert capsys.readouterr().out.count("not Production, so no expiry dates changed") == 2
+    assert session.execute(text(f"SELECT count(*) FROM {migration.CORRECTIONS_TABLE}")).scalar() == 0

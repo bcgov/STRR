@@ -46,6 +46,14 @@ def get_metadata():
     return target_metadata
 
 
+# Tables that a data migration creates for its own records, which no model defines, so autogenerate leaves them alone
+UNMANAGED_TABLES = {"regbacklog_512_expiry_corrections"}
+
+
+def include_object(obj, name, type_, reflected, compare_to):
+    return not (type_ == "table" and name in UNMANAGED_TABLES)
+
+
 config.set_main_option('sqlalchemy.url', get_engine_url())
 
 
@@ -74,6 +82,7 @@ def run_migrations_online():
         context.configure(
             connection=connection,
             target_metadata=get_metadata(),
+            include_object=include_object,
             **extra_args
         )
         with context.begin_transaction():
@@ -85,6 +94,7 @@ def run_migrations_offline():
     context.configure(
         url=url, 
         target_metadata=get_metadata(), 
+        include_object=include_object,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
     )

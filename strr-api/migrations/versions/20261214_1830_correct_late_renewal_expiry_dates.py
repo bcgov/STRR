@@ -21,9 +21,10 @@ while they're checked and changed. Each change is recorded the way the models' v
 is copied to registrations_history with its version and the time of the change, and the registration's version goes
 up by one.
 
-The downgrade puts the old-rule date back only on a listed registration whose last change was this migration's: its
-previous version in registrations_history had the old-rule date, and it still has the corrected one. A registration
-that already had the corrected date, or that has changed since, is kept as it is and printed.
+The upgrade records each registration it changes in the regbacklog_512_expiry_corrections table, which it creates in
+every database, with the version it left the registration at. The downgrade puts the old-rule date back only on those,
+and only if they're still at that version with the corrected date, so a registration corrected by hand, or changed
+since, is kept as it is and printed. The downgrade then drops the table.
 
 Revision ID: 8e163473c042
 Revises: 3b5f3dc887bd
@@ -32,6 +33,7 @@ Create Date: 2026-12-14 18:30:00.000000
 """
 
 import os
+from datetime import date, datetime, time
 
 import sqlalchemy as sa
 from alembic import op
@@ -47,7 +49,7 @@ TICKET = "REGBACKLOG-512"
 PRODUCTION_INSTANCE = "bcrbk9-prod:northamerica-northeast1:strr-db-prod"
 
 # Expiry dates are stored as this time (UTC) on the expiry day
-EXPIRY_TIME = "23:59:59"
+EXPIRY_TIME = time(23, 59, 59)
 
 # Columns copied to registrations_history before a change, as the models' versioning does
 HISTORY_COLUMNS = (
@@ -449,20 +451,35 @@ LATE_RENEWALS = (
 )
 # fmt: on
 
-LISTED = f"""
-SELECT r.id, r.registration_number, r.status, r.expiry_date,
-       r.status <> 'CANCELLED' AND r.expiry_date = listed.from_date + TIME '{EXPIRY_TIME}'
-       AND (
-           NOT CAST(:undo AS boolean)
-           -- undoing: only if the last change to the registration was this migration moving it from that date
-           OR EXISTS (SELECT 1 FROM registrations_history h
-                      WHERE h.id = r.id AND h.version = r.version - 1
-                        AND h.expiry_date = listed.to_date + TIME '{EXPIRY_TIME}')
-       ) AS qualifies,
-       listed.to_date
-FROM unnest(CAST(:ids AS integer[]), CAST(:numbers AS text[]), CAST(:from_dates AS date[]), CAST(:to_dates AS date[]))
-     AS listed(id, registration_number, from_date, to_date)
+# The upgrade records each registration it changes here, and the downgrade puts back only those. migrations/env.py
+# keeps autogenerate from proposing to drop it, as no model defines it.
+CORRECTIONS_TABLE = "regbacklog_512_expiry_corrections"
+
+CREATE_CORRECTIONS_TABLE = f"""
+CREATE TABLE {CORRECTIONS_TABLE} (
+    registration_id integer PRIMARY KEY REFERENCES registrations (id),
+    old_expiry_date timestamp without time zone NOT NULL,
+    new_expiry_date timestamp without time zone NOT NULL,
+    version integer NOT NULL,
+    corrected_at timestamp without time zone NOT NULL
+)
+"""
+
+LISTED = """
+SELECT r.id, r.registration_number, r.status, r.expiry_date, listed.new_expiry_date,
+       r.status <> 'CANCELLED' AND r.expiry_date = listed.old_expiry_date AS qualifies
+FROM unnest(CAST(:ids AS integer[]), CAST(:numbers AS text[]),
+            CAST(:old_expiry_dates AS timestamp[]), CAST(:new_expiry_dates AS timestamp[]))
+     AS listed(id, registration_number, old_expiry_date, new_expiry_date)
 JOIN registrations r USING (id, registration_number)
+FOR UPDATE OF r
+"""
+
+CORRECTED = f"""
+SELECT r.id, r.registration_number, r.status, r.expiry_date, c.old_expiry_date AS new_expiry_date,
+       r.version = c.version AND r.expiry_date = c.new_expiry_date AS qualifies
+FROM {CORRECTIONS_TABLE} c
+JOIN registrations r ON r.id = c.registration_id
 FOR UPDATE OF r
 """
 
@@ -473,45 +490,79 @@ FROM registrations
 WHERE id = ANY(CAST(:ids AS integer[]))
 """
 
-MOVE_EXPIRY = f"""
+SET_EXPIRY = """
 UPDATE registrations r
-SET expiry_date = moved.to_date + TIME '{EXPIRY_TIME}',
+SET expiry_date = moved.expiry_date,
     version = r.version + 1,
     modified = now() AT TIME ZONE 'UTC',
     modified_by_id = NULL
-FROM unnest(CAST(:ids AS integer[]), CAST(:to_dates AS date[])) AS moved(id, to_date)
+FROM unnest(CAST(:ids AS integer[]), CAST(:expiry_dates AS timestamp[])) AS moved(id, expiry_date)
 WHERE r.id = moved.id
 """
 
+RECORD_CORRECTIONS = f"""
+INSERT INTO {CORRECTIONS_TABLE} (registration_id, old_expiry_date, new_expiry_date, version, corrected_at)
+SELECT r.id, moved.old_expiry_date, r.expiry_date, r.version, now() AT TIME ZONE 'UTC'
+FROM unnest(CAST(:ids AS integer[]), CAST(:old_expiry_dates AS timestamp[])) AS moved(id, old_expiry_date)
+JOIN registrations r ON r.id = moved.id
+"""
 
-def move_expiry_dates(connection, moves, undo: bool = False) -> tuple[int, list[str]]:
-    """Move each listed registration's expiry from its first date to its second, if it still has the first.
 
-    moves holds (id, registration number, from date, to date). With undo, a registration is only moved if the last
-    change to it was a move from the second date to the first, so only what the upgrade changed is put back. Returns
-    the number moved, and a description of each listed registration that was kept as it is.
-    """
-    params = {
-        "ids": [move[0] for move in moves],
-        "numbers": [move[1] for move in moves],
-        "from_dates": [move[2] for move in moves],
-        "to_dates": [move[3] for move in moves],
-        "undo": undo,
-    }
-    found = connection.execute(sa.text(LISTED), params).all()
-    to_move = [row for row in found if row.qualifies]
+def expiry_datetime(day: str) -> datetime:
+    """Return the stored expiry time on the given day (YYYY-MM-DD)."""
+    return datetime.combine(date.fromisoformat(day), EXPIRY_TIME)
+
+
+def set_expiry_dates(connection, rows) -> None:
+    """Set each row's registration to the row's new_expiry_date, recording the change in registrations_history."""
+    ids = [row.id for row in rows]
+    connection.execute(sa.text(COPY_TO_HISTORY), {"ids": ids})
+    connection.execute(sa.text(SET_EXPIRY), {"ids": ids, "expiry_dates": [row.new_expiry_date for row in rows]})
+
+
+def split(found) -> tuple[list, list[str]]:
+    """Return the rows that qualify, and a description of each one that doesn't."""
     kept = [
         f"{row.id}/{row.registration_number} ({row.status}, expires {row.expiry_date})"
         for row in found
         if not row.qualifies
     ]
-    missing = {move[0] for move in moves} - {row.id for row in found}
+    return [row for row in found if row.qualifies], kept
+
+
+def correct_expiry_dates(connection, corrections) -> tuple[int, list[str]]:
+    """Move each listed registration still on its old-rule expiry to its corrected one, and record each change.
+
+    corrections holds (id, registration number, old-rule expiry date, corrected expiry date). Returns the number
+    changed, and a description of each listed registration that was kept as it is.
+    """
+    params = {
+        "ids": [correction[0] for correction in corrections],
+        "numbers": [correction[1] for correction in corrections],
+        "old_expiry_dates": [expiry_datetime(correction[2]) for correction in corrections],
+        "new_expiry_dates": [expiry_datetime(correction[3]) for correction in corrections],
+    }
+    found = connection.execute(sa.text(LISTED), params).all()
+    to_change, kept = split(found)
+    missing = {correction[0] for correction in corrections} - {row.id for row in found}
     kept += [f"{registration_id} (not found)" for registration_id in sorted(missing)]
-    if to_move:
-        ids = [row.id for row in to_move]
-        connection.execute(sa.text(COPY_TO_HISTORY), {"ids": ids})
-        connection.execute(sa.text(MOVE_EXPIRY), {"ids": ids, "to_dates": [row.to_date for row in to_move]})
-    return len(to_move), kept
+    if to_change:
+        set_expiry_dates(connection, to_change)
+        record = {"ids": [row.id for row in to_change], "old_expiry_dates": [row.expiry_date for row in to_change]}
+        connection.execute(sa.text(RECORD_CORRECTIONS), record)
+    return len(to_change), kept
+
+
+def undo_corrections(connection) -> tuple[int, int, list[str]]:
+    """Put back the old-rule expiry of each recorded registration that hasn't changed since it was corrected.
+
+    Returns the number put back, the number recorded, and a description of each recorded registration kept as it is.
+    """
+    found = connection.execute(sa.text(CORRECTED)).all()
+    to_change, kept = split(found)
+    if to_change:
+        set_expiry_dates(connection, to_change)
+    return len(to_change), len(found), kept
 
 
 def running_in_production() -> bool:
@@ -521,25 +572,29 @@ def running_in_production() -> bool:
     return connector == PRODUCTION_INSTANCE or socket_path.endswith(f"/cloudsql/{PRODUCTION_INSTANCE}")
 
 
-def run(direction: str, moves, undo: bool = False) -> None:
-    """Move the expiry dates in Production, and print the outcome."""
-    # print, not logging: the migration job's logs only show stdout
-    if not running_in_production():
-        print(f"{TICKET} {direction}: not Production, so no expiry dates changed", flush=True)
-        return
-    moved, kept = move_expiry_dates(op.get_bind(), moves, undo)
-    print(f"{TICKET} {direction}: changed the expiry date of {moved} of {len(moves)} listed registrations", flush=True)
+def report(direction: str, changed: int, total: int, kept: list[str]) -> None:
+    """Print the outcome: the migration job's logs only show stdout, not logging."""
+    print(f"{TICKET} {direction}: changed the expiry date of {changed} of {total} registrations", flush=True)
     if kept:
-        print(
-            f"{TICKET} {direction}: kept {len(kept)} listed registrations for follow-up: {', '.join(kept)}", flush=True
-        )
+        print(f"{TICKET} {direction}: kept {len(kept)} registrations for follow-up: {', '.join(kept)}", flush=True)
 
 
 def upgrade():
-    run("upgrade", LATE_RENEWALS)
+    connection = op.get_bind()
+    connection.execute(sa.text(CREATE_CORRECTIONS_TABLE))
+    if not running_in_production():
+        print(f"{TICKET} upgrade: not Production, so no expiry dates changed", flush=True)
+        return
+    changed, kept = correct_expiry_dates(connection, LATE_RENEWALS)
+    report("upgrade", changed, len(LATE_RENEWALS), kept)
 
 
 def downgrade():
-    # Put back the old-rule expiry dates, only on registrations whose last change was this migration's upgrade
-    moves = [(reg_id, number, to_date, from_date) for reg_id, number, from_date, to_date in LATE_RENEWALS]
-    run("downgrade", moves, undo=True)
+    # Put back the old-rule expiry dates of the registrations the upgrade changed, unless they've changed since
+    connection = op.get_bind()
+    if running_in_production():
+        changed, recorded, kept = undo_corrections(connection)
+        report("downgrade", changed, recorded, kept)
+    else:
+        print(f"{TICKET} downgrade: not Production, so no expiry dates changed", flush=True)
+    connection.execute(sa.text(f"DROP TABLE {CORRECTIONS_TABLE}"))
