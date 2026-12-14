@@ -21,6 +21,10 @@ while they're checked and changed. Each change is recorded the way the models' v
 is copied to registrations_history with its version and the time of the change, and the registration's version goes
 up by one.
 
+The downgrade puts the old-rule date back only on a listed registration whose last change was this migration's: its
+previous version in registrations_history had the old-rule date, and it still has the corrected one. A registration
+that already had the corrected date, or that has changed since, is kept as it is and printed.
+
 Revision ID: 8e163473c042
 Revises: 3b5f3dc887bd
 Create Date: 2026-12-14 18:30:00.000000
@@ -447,7 +451,14 @@ LATE_RENEWALS = (
 
 LISTED = f"""
 SELECT r.id, r.registration_number, r.status, r.expiry_date,
-       r.status <> 'CANCELLED' AND r.expiry_date = listed.from_date + TIME '{EXPIRY_TIME}' AS qualifies,
+       r.status <> 'CANCELLED' AND r.expiry_date = listed.from_date + TIME '{EXPIRY_TIME}'
+       AND (
+           NOT CAST(:undo AS boolean)
+           -- undoing: only if the last change to the registration was this migration moving it from that date
+           OR EXISTS (SELECT 1 FROM registrations_history h
+                      WHERE h.id = r.id AND h.version = r.version - 1
+                        AND h.expiry_date = listed.to_date + TIME '{EXPIRY_TIME}')
+       ) AS qualifies,
        listed.to_date
 FROM unnest(CAST(:ids AS integer[]), CAST(:numbers AS text[]), CAST(:from_dates AS date[]), CAST(:to_dates AS date[]))
      AS listed(id, registration_number, from_date, to_date)
@@ -473,17 +484,19 @@ WHERE r.id = moved.id
 """
 
 
-def move_expiry_dates(connection, moves) -> tuple[int, list[str]]:
+def move_expiry_dates(connection, moves, undo: bool = False) -> tuple[int, list[str]]:
     """Move each listed registration's expiry from its first date to its second, if it still has the first.
 
-    moves holds (id, registration number, from date, to date). Returns the number moved, and a description of each
-    listed registration that was kept as it is.
+    moves holds (id, registration number, from date, to date). With undo, a registration is only moved if the last
+    change to it was a move from the second date to the first, so only what the upgrade changed is put back. Returns
+    the number moved, and a description of each listed registration that was kept as it is.
     """
     params = {
         "ids": [move[0] for move in moves],
         "numbers": [move[1] for move in moves],
         "from_dates": [move[2] for move in moves],
         "to_dates": [move[3] for move in moves],
+        "undo": undo,
     }
     found = connection.execute(sa.text(LISTED), params).all()
     to_move = [row for row in found if row.qualifies]
@@ -508,13 +521,13 @@ def running_in_production() -> bool:
     return connector == PRODUCTION_INSTANCE or socket_path.endswith(f"/cloudsql/{PRODUCTION_INSTANCE}")
 
 
-def run(direction: str, moves) -> None:
+def run(direction: str, moves, undo: bool = False) -> None:
     """Move the expiry dates in Production, and print the outcome."""
     # print, not logging: the migration job's logs only show stdout
     if not running_in_production():
         print(f"{TICKET} {direction}: not Production, so no expiry dates changed", flush=True)
         return
-    moved, kept = move_expiry_dates(op.get_bind(), moves)
+    moved, kept = move_expiry_dates(op.get_bind(), moves, undo)
     print(f"{TICKET} {direction}: changed the expiry date of {moved} of {len(moves)} listed registrations", flush=True)
     if kept:
         print(
@@ -527,5 +540,6 @@ def upgrade():
 
 
 def downgrade():
-    # Put back the old-rule expiry dates, on registrations that still have the date this migration set
-    run("downgrade", [(reg_id, number, to_date, from_date) for reg_id, number, from_date, to_date in LATE_RENEWALS])
+    # Put back the old-rule expiry dates, only on registrations whose last change was this migration's upgrade
+    moves = [(reg_id, number, to_date, from_date) for reg_id, number, from_date, to_date in LATE_RENEWALS]
+    run("downgrade", moves, undo=True)

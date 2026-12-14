@@ -84,19 +84,24 @@ def test_keeps_changed_and_cancelled_registrations(session, migration, late_rene
     assert (registration.expiry_date.date(), registration.version) == (expiry_day, version)
 
 
-def test_downgrade_moves_expiry_back(session, migration, late_renewal, monkeypatch):
-    """Upgrade then downgrade, in Production, leaves the registration on its old-rule expiry."""
-    registration, move = late_renewal()
-    monkeypatch.setattr(migration, "LATE_RENEWALS", (move,))
+def test_downgrade_only_moves_back_what_upgrade_changed(session, migration, late_renewal, monkeypatch, capsys):
+    """Upgrade then downgrade, in Production, puts back only the expiry dates the upgrade changed."""
+    changed, changed_move = late_renewal()
+    already_correct, already_correct_move = late_renewal(CURRENT_RULE)
+    version = already_correct.version
+    monkeypatch.setattr(migration, "LATE_RENEWALS", (changed_move, already_correct_move))
     monkeypatch.setattr(migration, "running_in_production", lambda: True)
     monkeypatch.setattr(migration.op, "get_bind", session.connection, raising=False)
 
     migration.upgrade()
     migration.downgrade()
 
-    session.refresh(registration)
-    assert registration.expiry_date == datetime(2027, 1, 21, 23, 59, 59)
-    assert [expiry.date() for _, expiry in history_rows(session, registration.id)][-2:] == [OLD_RULE, CURRENT_RULE]
+    session.refresh(changed)
+    session.refresh(already_correct)
+    assert changed.expiry_date == datetime(2027, 1, 21, 23, 59, 59)
+    assert [expiry.date() for _, expiry in history_rows(session, changed.id)][-2:] == [OLD_RULE, CURRENT_RULE]
+    assert (already_correct.expiry_date.date(), already_correct.version) == (CURRENT_RULE, version)
+    assert "downgrade: changed the expiry date of 1 of 2 listed registrations" in capsys.readouterr().out
 
 
 def test_skipped_outside_production(session, migration, late_renewal, monkeypatch, capsys):
