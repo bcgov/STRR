@@ -3244,6 +3244,13 @@ def test_search_registrations_noc_includes_renewals_and_not_review_renew(
         assert rv.status_code == HTTPStatus.OK
         assert [r.get("registrationNumber") for r in rv.json.get("registrations")] == expected, sub_status_params
 
+    # Without the joined latest-application subquery, the condition finds the latest application itself
+    for statuses, expected in (([noc_filter], [registration.id]), ([other_noc_filter], [])):
+        matches = Registration.query.filter(
+            Registration.id == registration.id, Registration._noc_status_condition(statuses)
+        ).all()
+        assert [r.id for r in matches] == expected, statuses
+
 
 def _create_approved_host_registration(client, jwt):
     """Helper to create and approve a host registration via API."""
