@@ -30,7 +30,7 @@ Without a path, Claude asks where to write the notes. The skill, in `.claude/ski
 - Combine dependency-only and security bumps into one item per application, such as "Python security patches", rather than one item per bump.
 - Include tickets in UAT, Ready for Prod or Closed. Leave out tickets in any other status, such as Under Review, In Progress or To Do, from every section, along with their Summary items and any PR that is only for left-out tickets.
 - The release ticket is the exception: always list it in Tickets Included with "(no PR)", whatever its status. It has no commits or PRs, so don't put it on any commit or PR, including version bumps. A PR shared by included and left-out tickets stays in, listed under the included tickets only, and its left-out tickets are flagged because their code ships with it.
-- Leave changes that don't reach a deployed service out of the Summary: CI workflows, test-only changes, docs and devcontainers. Their tickets and PRs still go in Tickets Included and Pull Requests Included. The exception is a workflow that staff use, such as a test email dispatch, which goes in the Summary under Staff Workflows.
+- Leave changes that don't reach a deployed service out of the Summary: CI workflows, test-only changes, docs, devcontainers, linter settings, and code that only runs when someone starts a service directly on their own machine (such as the `app.run` call in `wsgi.py`; deployed services start through gunicorn). Their tickets and PRs still go in Tickets Included and Pull Requests Included. The exception is a workflow that staff use, such as a test email dispatch, which goes in the Summary under Staff Workflows.
 - Versions are the exact target versions on `main` when the release branch is cut. Write them in backticks, such as `v1.2.3`, and the release branch too.
 
 ## Template
@@ -292,7 +292,7 @@ The same status rules apply: tickets in UAT, Ready for Prod or Closed go in the 
 
    Add an item under each UI that uses it, describe what users of that UI will see, and end the item with "This comes from the Base UI Layer." In the Base UI Layer item, name the UIs that use it. Leave out a UI whose own code turns off or replaces the change.
 6. State only what the code, a PR or a ticket shows, and give exact numbers, such as 6,399 rather than "about 6,400". Don't carry wording over from earlier notes without checking it.
-7. Check that every ticket in Tickets Included appears in at least one Summary item, unless it only changes CI, tests, docs or devcontainers. A ticket that another ticket's PR fixed goes on that item. Also check that every change to a workflow staff use, such as the test email dispatch, has an item under Staff Workflows.
+7. Check that every ticket in Tickets Included appears in at least one Summary item, unless it only changes CI, tests, docs, devcontainers, linter settings or local-only run code. A ticket that another ticket's PR fixed goes on that item. Also check that every change to a workflow staff use, such as the test email dispatch, has an item under Staff Workflows.
 8. Check that every changed source file is covered. List the files each deployed component changed since `PREV`, leaving out tests:
 
    ```bash
