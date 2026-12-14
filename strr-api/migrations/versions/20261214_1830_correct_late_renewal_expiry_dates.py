@@ -24,7 +24,9 @@ up by one.
 The upgrade records each registration it changes in the regbacklog_512_expiry_corrections table, which it creates in
 every database, with the version it left the registration at. The downgrade puts the old-rule date back only on those,
 and only if they're still at that version with the corrected date, so a registration corrected by hand, or changed
-since, is kept as it is and printed. The downgrade then drops the table.
+since, is kept as it is and printed. The downgrade then drops the table. Outside Production, the downgrade only drops
+the table if it's empty: if it records any corrections, it stops with an error and changes nothing, so the record
+isn't lost.
 
 Revision ID: 8e163473c042
 Revises: 3b5f3dc887bd
@@ -596,5 +598,13 @@ def downgrade():
         changed, recorded, kept = undo_corrections(connection)
         report("downgrade", changed, recorded, kept)
     else:
+        recorded = connection.execute(sa.text(f"SELECT count(*) FROM {CORRECTIONS_TABLE}")).scalar()
+        if recorded:
+            # Dropping the table would lose the record of corrections that this run can't undo
+            raise RuntimeError(
+                f"{TICKET} downgrade: {CORRECTIONS_TABLE} records {recorded} corrections, but this isn't recognised as "
+                "Production, so they can't be undone here. Nothing was changed. Run the downgrade in the Production "
+                "migration job."
+            )
         print(f"{TICKET} downgrade: not Production, so no expiry dates changed", flush=True)
     connection.execute(sa.text(f"DROP TABLE {CORRECTIONS_TABLE}"))

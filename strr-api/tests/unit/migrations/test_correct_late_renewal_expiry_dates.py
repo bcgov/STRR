@@ -145,3 +145,17 @@ def test_skipped_outside_production(session, migration, late_renewal, monkeypatc
     assert registration.expiry_date.date() == OLD_RULE
     assert capsys.readouterr().out.count("not Production, so no expiry dates changed") == 2
     assert session.execute(text(f"SELECT count(*) FROM {migration.CORRECTIONS_TABLE}")).scalar() == 0
+
+
+def test_downgrade_outside_production_keeps_recorded_corrections(session, migration, late_renewal, monkeypatch):
+    """Outside Production, the downgrade refuses to drop a table that records corrections, and changes nothing."""
+    registration, correction = late_renewal()
+    migration.correct_expiry_dates(session.connection(), [correction])
+    monkeypatch.setattr(migration.op, "get_bind", session.connection, raising=False)
+
+    with pytest.raises(RuntimeError, match="records 1 corrections, but this isn't recognised as Production"):
+        migration.downgrade()
+
+    session.refresh(registration)
+    assert registration.expiry_date.date() == CURRENT_RULE
+    assert session.execute(text(f"SELECT count(*) FROM {migration.CORRECTIONS_TABLE}")).scalar() == 1
