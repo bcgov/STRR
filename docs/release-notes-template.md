@@ -269,7 +269,7 @@ Cover everything that ships, including changes for tickets left out of the notes
   For each one that changes or deletes data, copy the expected log line from its PR description.
 - **Settings:** list the deploy settings that changed, then read each diff:
   `git diff --stat $PREV bcgov/main -- '*/devops/*'`
-- **Rollout notes:** search each PR description for vault values, LaunchDarkly flags, deploy order and "before merge" or "before deploy" steps.
+- **Rollout notes:** search each PR description, and each ticket's Jira description and comments from step 4, for vault values, LaunchDarkly flags, deploy order, "before merge" or "before deploy" steps, and anything done by hand in DEV or TEST, such as a backfill run or access setup. A step done by hand in DEV and TEST usually has to be done in Production too, so add it to the Deployment Notes. Read tickets with no PR too: they can hold rollout steps that no PR mentions.
 - **Migration image:** always include the note that the Production migration job's image comes from `:dev` by way of `:test`, so `:test` must be a build of `main`.
 - **Base layer rebuilds:** for each UI listed in Services to Deploy only for Base UI Layer changes, add a note under Before Deploying. The UI's version hasn't changed, so it needs a fresh build from `main`, by running its deploy workflow by hand, before it's promoted. Otherwise it keeps the old base layer.
 
