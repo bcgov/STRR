@@ -9,6 +9,7 @@ pytest_plugins = [
     "strr_test_utils.utils_fixtures",
     "strr_test_utils.db_fixtures",
     "strr_test_utils.redis_fixtures",
+    "strr_test_utils.approval_fixtures",
     "strr_test_utils.parent_fixtures",
 ]
 
@@ -50,3 +51,9 @@ def seed_full_review_host_renewal_application(session, random_string, random_int
         return data
 
     return _seed
+
+
+@pytest.fixture(scope="session")
+def db_driver():
+    """Connect with pg8000, as the deployed job does, so approvals bind values the same way."""
+    return "pg8000"

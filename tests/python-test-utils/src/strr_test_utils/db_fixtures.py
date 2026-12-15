@@ -9,6 +9,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import scoped_session, sessionmaker
 from testcontainers.postgres import PostgresContainer
 
@@ -135,9 +136,20 @@ def setup_database(postgres_container, request):
 
 
 @pytest.fixture(scope="session")
-def db_engine(setup_database):
+def db_driver():
+    """SQLAlchemy driver the tests connect with.
+
+    Override it in a conftest to return "pg8000", the driver the deployed jobs use, when a
+    test depends on how that driver binds values (pg8000 casts each value to its column's type).
+    """
+    return "psycopg2"
+
+
+@pytest.fixture(scope="session")
+def db_engine(setup_database, db_driver):
     """Returns a SQLAlchemy engine connected to the migrated database."""
-    engine = create_engine(setup_database)
+    url = make_url(setup_database).set(drivername=f"postgresql+{db_driver}")
+    engine = create_engine(url)
     return engine
 
 
