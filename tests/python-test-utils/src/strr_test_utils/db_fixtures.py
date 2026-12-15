@@ -136,19 +136,14 @@ def setup_database(postgres_container, request):
 
 
 @pytest.fixture(scope="session")
-def db_driver():
-    """SQLAlchemy driver the tests connect with.
+def db_engine(setup_database):
+    """Returns a SQLAlchemy engine connected to the migrated database.
 
-    Override it in a conftest to return "pg8000", the driver the deployed jobs use, when a
-    test depends on how that driver binds values (pg8000 casts each value to its column's type).
+    Connects with pg8000, the driver the deployed jobs and services use: it casts each bound
+    value to its column's type, which psycopg2 doesn't, so a model that disagrees with the
+    schema behaves in tests as it does when deployed.
     """
-    return "psycopg2"
-
-
-@pytest.fixture(scope="session")
-def db_engine(setup_database, db_driver):
-    """Returns a SQLAlchemy engine connected to the migrated database."""
-    url = make_url(setup_database).set(drivername=f"postgresql+{db_driver}")
+    url = make_url(setup_database).set(drivername="postgresql+pg8000")
     engine = create_engine(url)
     return engine
 
