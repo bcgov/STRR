@@ -2,14 +2,6 @@ FROM python:3.12-slim-bookworm AS builder_base
 
 USER root
 
-ARG VCS_REF="missing"
-ARG BUILD_DATE="missing"
-
-LABEL org.label-schema.vcs-ref=${VCS_REF} \
-      org.label-schema.build-date=${BUILD_DATE} \
-      maintainer="bcros" \
-      vendor="BCROS"
-
 ENV PYTHONFAULTHANDLER=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONHASHSEED=random \
@@ -55,6 +47,17 @@ RUN poetry install --only main --no-interaction --no-ansi # NOSONAR
 # --- Final Runner Stage ---
 FROM python:3.12-slim-bookworm AS runner
 
+ARG VCS_REF="missing"
+ARG BUILD_DATE="missing"
+
+LABEL org.label-schema.vcs-ref=${VCS_REF} \
+      org.label-schema.build-date=${BUILD_DATE} \
+      maintainer="bcros" \
+      vendor="BCROS"
+
+ENV VCS_REF=${VCS_REF} \
+    BUILD_DATE=${BUILD_DATE}
+
 ENV PYTHONUNBUFFERED=1 \
     PYTHONFAULTHANDLER=1 \
     PYTHONHASHSEED=random \
@@ -69,6 +72,7 @@ RUN apt-get update && apt-get upgrade -y \
     && apt-get install --no-install-recommends -y \
        libpango-1.0-0 \
        libpangoft2-1.0-0 \
+       libharfbuzz-subset0 \
     && apt-get clean -y && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /code
