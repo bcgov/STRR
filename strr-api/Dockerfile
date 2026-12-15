@@ -47,17 +47,6 @@ RUN poetry install --only main --no-interaction --no-ansi # NOSONAR
 # --- Final Runner Stage ---
 FROM python:3.12-slim-bookworm AS runner
 
-ARG VCS_REF="missing"
-ARG BUILD_DATE="missing"
-
-LABEL org.label-schema.vcs-ref=${VCS_REF} \
-      org.label-schema.build-date=${BUILD_DATE} \
-      maintainer="bcros" \
-      vendor="BCROS"
-
-ENV VCS_REF=${VCS_REF} \
-    BUILD_DATE=${BUILD_DATE}
-
 ENV PYTHONUNBUFFERED=1 \
     PYTHONFAULTHANDLER=1 \
     PYTHONHASHSEED=random \
@@ -82,6 +71,18 @@ RUN groupadd -g "${GID}" -r web \
     && chown web:web /code
 
 COPY --from=builder_base --chown=web:web /code /code
+
+# build info goes last so a new BUILD_DATE doesn't bust the cache for the layers above
+ARG VCS_REF="missing"
+ARG BUILD_DATE="missing"
+
+LABEL org.label-schema.vcs-ref=${VCS_REF} \
+      org.label-schema.build-date=${BUILD_DATE} \
+      maintainer="bcros" \
+      vendor="BCROS"
+
+ENV VCS_REF=${VCS_REF} \
+    BUILD_DATE=${BUILD_DATE}
 
 USER web
 
