@@ -158,6 +158,18 @@ class Application(BaseModel):
             "reviewer_id",
             postgresql_where=db.text("reviewer_id IS NOT NULL"),
         ),
+        db.Index(
+            "ix_application_query_linked_modified_id",
+            db.text("COALESCE(modified, created)"),
+            "id",
+            postgresql_where=db.text("registration_id IS NOT NULL AND status <> 'DRAFT'"),
+        ),
+        db.Index(
+            "ix_application_query_submitted_modified_id",
+            db.text("COALESCE(modified, created)"),
+            "id",
+            postgresql_where=db.text("status <> 'DRAFT'"),
+        ),
     )
 
     submitter = db.relationship(
