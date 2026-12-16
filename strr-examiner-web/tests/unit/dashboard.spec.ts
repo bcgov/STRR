@@ -650,24 +650,28 @@ describe('Examiner Dashboard Page', () => {
       expect(wrapper.vm.shouldShowRenewalBadge(reg)).toBe(false)
     })
 
-    it('returns false when the registration was decided after the renewal was submitted', () => {
-      const reg = {
-        ...mockHostRegistration,
-        header: {
-          ...headerBase,
-          decider: { username: 'examiner' },
-          decisionDateTime: '2026-06-02T00:00:00+00:00',
-          applications: [
-            {
-              applicationType: 'renewal',
-              applicationStatus: ApplicationStatus.PROVISIONALLY_APPROVED,
-              submittedDateTime: '2026-06-01T00:00:00+00:00'
-            }
-          ]
+    it.each([
+      { decisionDateTime: '2026-06-02T00:00:00+00:00', when: 'after', expected: false },
+      { decisionDateTime: '2026-05-31T00:00:00+00:00', when: 'before', expected: true }
+    ])('returns $expected when the registration was decided $when the renewal was submitted',
+      ({ decisionDateTime, expected }) => {
+        const reg = {
+          ...mockHostRegistration,
+          header: {
+            ...headerBase,
+            decider: { username: 'examiner' },
+            decisionDateTime,
+            applications: [
+              {
+                applicationType: 'renewal',
+                applicationStatus: ApplicationStatus.PROVISIONALLY_APPROVED,
+                submittedDateTime: '2026-06-01T00:00:00+00:00'
+              }
+            ]
+          }
         }
-      }
-      expect(wrapper.vm.shouldShowRenewalBadge(reg)).toBe(false)
-    })
+        expect(wrapper.vm.shouldShowRenewalBadge(reg)).toBe(expected)
+      })
 
     it('returns false when latest renewal application has a decider', () => {
       const reg = {
