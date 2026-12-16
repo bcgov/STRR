@@ -53,9 +53,16 @@ def process_applications(app, applications):
     """Process auto-approval for submitted applications."""
     AuthService.get_service_client_token()
     for application in applications:
-        app.logger.info(f"Auto processing application {str(application.id)}")
-        ApprovalService.process_auto_approval(application=application)
-        # _generate_certificate(app, token, application_status, registration_id)
+        try:
+            app.logger.info(f"Auto processing application {str(application.id)}")
+            ApprovalService.process_auto_approval(application=application)
+            # _generate_certificate(app, token, application_status, registration_id)
+        except Exception as err:  # pylint: disable=broad-except
+            db.session.rollback()
+            app.logger.error(
+                f"Error processing auto approval for application {application.id}: {err}",
+                exc_info=True,
+            )
 
 
 def _generate_certificate(app, token, application_status, registration_id):
