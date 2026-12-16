@@ -2,14 +2,6 @@ FROM python:3.12-slim-bookworm AS builder_base
 
 USER root
 
-ARG VCS_REF="missing"
-ARG BUILD_DATE="missing"
-
-LABEL org.label-schema.vcs-ref=${VCS_REF} \
-      org.label-schema.build-date=${BUILD_DATE} \
-      maintainer="bcros" \
-      vendor="BCROS"
-
 ENV PYTHONFAULTHANDLER=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONHASHSEED=random \
@@ -67,6 +59,7 @@ ENV PYTHONUNBUFFERED=1 \
 # runtime libs for weasyprint
 RUN apt-get update && apt-get upgrade -y \
     && apt-get install --no-install-recommends -y \
+       libharfbuzz-subset0 \
        libpango-1.0-0 \
        libpangoft2-1.0-0 \
     && apt-get clean -y && rm -rf /var/lib/apt/lists/*
@@ -78,6 +71,18 @@ RUN groupadd -g "${GID}" -r web \
     && chown web:web /code
 
 COPY --from=builder_base --chown=web:web /code /code
+
+# build info goes last so a new BUILD_DATE doesn't bust the cache for the layers above
+ARG VCS_REF="missing"
+ARG BUILD_DATE="missing"
+
+LABEL org.label-schema.vcs-ref=${VCS_REF} \
+      org.label-schema.build-date=${BUILD_DATE} \
+      maintainer="bcros" \
+      vendor="BCROS"
+
+ENV VCS_REF=${VCS_REF} \
+    BUILD_DATE=${BUILD_DATE}
 
 USER web
 
