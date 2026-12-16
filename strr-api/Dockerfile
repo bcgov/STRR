@@ -59,9 +59,9 @@ ENV PYTHONUNBUFFERED=1 \
 # runtime libs for weasyprint
 RUN apt-get update && apt-get upgrade -y \
     && apt-get install --no-install-recommends -y \
+       libharfbuzz-subset0 \
        libpango-1.0-0 \
        libpangoft2-1.0-0 \
-       libharfbuzz-subset0 \
     && apt-get clean -y && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /code
