@@ -118,7 +118,8 @@ export default {
   validation: {
     brand: {
       name: 'Please enter a platform name',
-      site: 'Please enter a valid full URL for this platform (i.e. https://www.bcregistry.gov.bc.ca)'
+      site: 'Please enter a valid full URL for this platform (i.e. https://www.bcregistry.gov.bc.ca)',
+      siteMaxLen: 'Website URL cannot exceed 2048 characters'
     }
   },
   certify: {
