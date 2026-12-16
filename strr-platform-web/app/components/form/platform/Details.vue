@@ -72,6 +72,7 @@ onMounted(async () => {
                     v-model="brand.website"
                     :aria-label="$t('strr.label.platformSite')"
                     :help="$t('strr.hint.platformSite')"
+                    :maxlength="MAX_URL_LENGTH"
                     :name="`brands.${i}.website`"
                     :placeholder="$t('strr.label.platformSite')"
                     :is-required="true"

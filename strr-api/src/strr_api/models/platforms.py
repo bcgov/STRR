@@ -90,7 +90,7 @@ class PlatformBrand(Versioned, BaseModel):
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
 
     name = db.Column("name", db.String(150), nullable=False, index=True)
-    website = db.Column("website", db.String(500), nullable=False)
+    website = db.Column("website", db.String(2048), nullable=False)
     platform_id = db.Column(db.Integer, db.ForeignKey("platforms.id"), nullable=False)
 
     platform = relationship("Platform", back_populates="brands", foreign_keys=[platform_id])
