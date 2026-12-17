@@ -3,6 +3,7 @@ name: BATCH PERMIT LISTENER CI
 on:
   pull_request:
     paths:
+      - ".github/workflows/strr-batch-validator-listener-ci.yaml"
       - "queue_services/batch-permit-validator/**"
       - "tests/python-test-utils/**"
   workflow_dispatch:

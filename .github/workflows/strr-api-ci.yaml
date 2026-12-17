@@ -3,6 +3,7 @@ name: STRR API CI
 on:
   pull_request:
     paths:
+      - ".github/workflows/strr-api-ci.yaml"
       - "strr-api/**"
       - "tests/python-test-utils/**"
   workflow_dispatch:
