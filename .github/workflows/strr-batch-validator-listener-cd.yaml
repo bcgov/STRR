@@ -31,7 +31,28 @@ on:
           - "true"
 
 jobs:
+  terraform:
+    # UAT can deploy the listener, but its batch resources are not configured.
+    if: >-
+      github.ref_protected &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      contains(fromJSON(vars.STRR_TERRAFORM_ENVIRONMENTS || '[]'), inputs.target || 'dev') &&
+      inputs.target != 'uat'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/strr-terraform.yaml
+    with:
+      stack: validation
+      action: apply
+      target: ${{ inputs.target || 'dev' }}
+
   batch-permit-listener-cd:
+    needs: terraform
+    if: >-
+      !cancelled() &&
+      (needs.terraform.result == 'success' || needs.terraform.result == 'skipped')
     permissions:
       contents: write
       id-token: write
