@@ -96,6 +96,35 @@ def test_process_applications_calls_approval_for_each_application(
     assert mock_process.call_count == len(apps)
 
 
+def test_process_applications_isolates_failure_rolls_back_and_continues(
+    mocker, job_app
+):
+    """A failure on one application rolls back the session, logs, and continues."""
+    mocker.patch("auto_approval.job.AuthService.get_service_client_token")
+    boom = RuntimeError("db constraint violation")
+    mock_process = mocker.patch(
+        "auto_approval.job.ApprovalService.process_auto_approval",
+        side_effect=[boom, None],
+    )
+    mock_rollback = mocker.patch("auto_approval.job.db.session.rollback")
+    mock_logger_error = mocker.patch.object(job_app.logger, "error")
+
+    failing_app = MagicMock(id=101)
+    succeeding_app = MagicMock(id=102)
+
+    with job_app.app_context():
+        process_applications(job_app, [failing_app, succeeding_app])
+
+    mock_process.assert_has_calls(
+        [call(application=failing_app), call(application=succeeding_app)],
+        any_order=False,
+    )
+    mock_rollback.assert_called_once()
+    mock_logger_error.assert_called_once()
+    assert "101" in mock_logger_error.call_args[0][0]
+    assert mock_logger_error.call_args[1]["exc_info"] is True
+
+
 @pytest.mark.parametrize(
     ("submitted_apps", "get_side_effect", "expect_process"),
     [
