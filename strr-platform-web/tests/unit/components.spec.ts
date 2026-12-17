@@ -66,7 +66,9 @@ describe('Details form component', () => {
     expect(wrapper.find('[data-testid="platform-details"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="platform-listingSize"]').exists()).toBe(true)
     expect(wrapper.find('#platform-brand-name-0').exists()).toBe(true)
-    expect(wrapper.find('#platform-brand-site-0').exists()).toBe(true)
+    const siteInput = wrapper.find('#platform-brand-site-0')
+    expect(siteInput.exists()).toBe(true)
+    expect(siteInput.attributes('maxlength')).toBe('2048')
   })
 
   it('calls addNewEmptyBrand when the add platform button is clicked', async () => {

@@ -19,7 +19,7 @@ it couldn't.
 The downgrade drops the columns.
 
 Revision ID: fd53c0a1506c
-Revises: 8e163473c042
+Revises: f83e152d66ce
 Create Date: 2026-12-15 10:00:00.000000
 
 """
@@ -29,7 +29,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = "fd53c0a1506c"
-down_revision = "8e163473c042"
+down_revision = "f83e152d66ce"
 branch_labels = None
 depends_on = None
 

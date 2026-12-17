@@ -99,6 +99,7 @@ onMounted(async () => {
                 v-model="strataDetails.brand.website"
                 :aria-label="$t('strr.label.brandSite')"
                 :help="$t('strr.hint.brandSite')"
+                :maxlength="MAX_URL_LENGTH"
                 name="brand.website"
                 :placeholder="$t('strr.label.brandSite')"
                 :is-required="true"

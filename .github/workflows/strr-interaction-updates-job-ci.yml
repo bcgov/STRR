@@ -20,6 +20,9 @@ on:
       - "jobs/interactions-update/**"
       - "tests/python-test-utils/**"
 
+permissions:
+  contents: read
+
 # Set the default directory for all shell commands
 defaults:
   run:
@@ -48,8 +51,6 @@ jobs:
   verify-build:
     needs: lint
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     steps:
       - uses: actions/checkout@v4
       - name: Verify container build

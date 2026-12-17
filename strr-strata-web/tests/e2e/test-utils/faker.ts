@@ -59,10 +59,12 @@ export function getFakeBusinessDetails (): StrrBusiness {
 }
 
 export function getFakeStrataDetails (): StrataDetails {
+  const baseUrl = faker.internet.url()
   return {
     brand: {
       name: faker.company.name(),
-      website: faker.internet.url()
+      // Exercise URLs > 1000 chars (up to 2048 chars)
+      website: `${baseUrl}/listing?ref=${'a'.repeat(1050)}`
     },
     buildings: [getFakeAddress(), getFakeAddress()],
     location: getFakeAddress(),
