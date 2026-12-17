@@ -416,7 +416,7 @@ components:
           type: string
           format: date-time
           nullable: true
-          description: Optional ISO 8601 timestamp. Returns registrations changed after this timestamp. Omit on initial full synchronization.
+          description: Optional inclusive (`>=`) ISO 8601 timestamp (any timezone offset, normalized to UTC). Returns registrations changed at or after this timestamp. Omit on initial full synchronization. For incremental CDC polling, choose a lookback overlap exceeding the sum of the maximum expected concurrent write-transaction duration and full multi-page scan duration (e.g. >= 60 seconds before the previous high-watermark) and upsert idempotently; run periodic full reconciliation (omitting `updatedSince`) when strict transaction/scan duration bounds cannot be guaranteed.
           example: '2026-09-01T00:00:00Z'
         cursor:
           type: string
@@ -424,6 +424,7 @@ components:
           description: Opaque pagination cursor returned as `nextCursor` by the previous page. Clients must treat this value as opaque and must not reuse cursors across different filter scopes.
         limit:
           type: integer
+          nullable: true
           minimum: 1
           maximum: 500
           default: 100
@@ -893,7 +894,7 @@ components:
           type: string
           format: date-time
           nullable: true
-          description: Optional ISO-8601 timestamp for incremental CDC polling against application modification time.
+          description: Optional inclusive (`>=`) ISO-8601 timestamp (any timezone offset, normalized to UTC) for incremental CDC polling against application modification time. Choose a lookback overlap exceeding the sum of the maximum expected concurrent write-transaction duration and full multi-page scan duration (e.g. >= 60 seconds before the previous high-watermark) and upsert idempotently; run periodic full reconciliation (omitting `updatedSince`) when strict transaction/scan duration bounds cannot be guaranteed.
         cursor:
           type: string
           nullable: true

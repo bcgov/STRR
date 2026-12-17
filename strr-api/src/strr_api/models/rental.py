@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from sql_versioning import Versioned
@@ -21,7 +21,7 @@ from strr_api.enums.enum import (
     StrataHotelCategory,
     StrrRequirement,
 )
-from strr_api.models.base_model import BaseModel
+from strr_api.models.base_model import BaseModel, utcnow_naive
 
 from .db import db
 
@@ -53,7 +53,7 @@ class Registration(Versioned, BaseModel):
     status = db.Column(Enum(RegistrationStatus), nullable=False, index=True)
     start_date = db.Column(db.DateTime, nullable=False)
     expiry_date = db.Column(db.DateTime, nullable=False, index=True)
-    updated_date = db.Column(db.DateTime, default=datetime.now, nullable=False)
+    updated_date = db.Column(db.DateTime, default=utcnow_naive, onupdate=utcnow_naive, nullable=False)
     cancelled_date = db.Column(db.DateTime, nullable=True)
     is_set_aside = db.Column(Boolean, default=False)
     noc_status = db.Column(Enum(RegistrationNocStatus), nullable=True)
