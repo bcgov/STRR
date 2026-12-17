@@ -11,6 +11,9 @@ HOST_REGISTRATION_REQUEST = os.path.join(
 PLATFORM_REGISTRATION_REQUEST = os.path.join(
     os.path.dirname(os.path.realpath(__file__)), "../../mocks/json/platform_registration.json"
 )
+STRATA_HOTEL_REGISTRATION_REQUEST = os.path.join(
+    os.path.dirname(os.path.realpath(__file__)), "../../mocks/json/strata_hotel_registration.json"
+)
 
 
 def test_get_host_registration_schema():
@@ -178,5 +181,39 @@ def test_validate_rental_unit_address_omitted_and_null_location_description():
         }
     }
     valid, error = utils.validate_schema(payload_null, "rental_unit_address")
+    assert not valid
+    assert error
+
+
+def test_validate_platform_registration_brand_website_max_length():
+    """Platform registration schema accepts brand website up to 2048 chars and rejects > 2048 chars."""
+    prefix = "https://example.com/"
+    with open(PLATFORM_REGISTRATION_REQUEST) as f:
+        data = json.load(f)
+
+    data["registration"]["platformDetails"]["brands"][0]["website"] = prefix + "a" * (2048 - len(prefix))
+    valid, error = utils.validate_schema(data, f"{REGISTRATION_SCHEMA}")
+    assert valid
+    assert not error
+
+    data["registration"]["platformDetails"]["brands"][0]["website"] = prefix + "a" * (2049 - len(prefix))
+    valid, error = utils.validate_schema(data, f"{REGISTRATION_SCHEMA}")
+    assert not valid
+    assert error
+
+
+def test_validate_strata_hotel_registration_brand_website_max_length():
+    """Strata hotel registration schema accepts brand website up to 2048 chars and rejects > 2048 chars."""
+    prefix = "https://example.com/"
+    with open(STRATA_HOTEL_REGISTRATION_REQUEST) as f:
+        data = json.load(f)
+
+    data["registration"]["strataHotelDetails"]["brand"]["website"] = prefix + "a" * (2048 - len(prefix))
+    valid, error = utils.validate_schema(data, f"{REGISTRATION_SCHEMA}")
+    assert valid
+    assert not error
+
+    data["registration"]["strataHotelDetails"]["brand"]["website"] = prefix + "a" * (2049 - len(prefix))
+    valid, error = utils.validate_schema(data, f"{REGISTRATION_SCHEMA}")
     assert not valid
     assert error

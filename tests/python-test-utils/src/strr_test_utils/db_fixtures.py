@@ -9,6 +9,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import scoped_session, sessionmaker
 from testcontainers.postgres import PostgresContainer
 
@@ -136,8 +137,14 @@ def setup_database(postgres_container, request):
 
 @pytest.fixture(scope="session")
 def db_engine(setup_database):
-    """Returns a SQLAlchemy engine connected to the migrated database."""
-    engine = create_engine(setup_database)
+    """Returns a SQLAlchemy engine connected to the migrated database.
+
+    Connects with pg8000, the driver the deployed jobs and services use: it casts each bound
+    value to its column's type, which psycopg2 doesn't, so a model that disagrees with the
+    schema behaves in tests as it does when deployed.
+    """
+    url = make_url(setup_database).set(drivername="postgresql+pg8000")
+    engine = create_engine(url)
     return engine
 
 

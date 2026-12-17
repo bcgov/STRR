@@ -559,6 +559,18 @@ def test_examiner_approve_platform_registration_application(app, session, client
         assert response_json.get("header").get("hostActions") == []
 
 
+def test_create_platform_application_website_exceeds_max_length(session, client, jwt):
+    """Submitting a platform application with brand website > 2048 chars returns HTTP 400."""
+    headers = create_header(jwt, [PUBLIC_USER], "Account-Id")
+    headers["Account-Id"] = ACCOUNT_ID
+    json_data = _load_json(CREATE_PLATFORM_REGISTRATION_REQUEST)
+    prefix = "https://example.com/"
+    json_data["registration"]["platformDetails"]["brands"][0]["website"] = prefix + "a" * (2049 - len(prefix))
+
+    rv = client.post("/applications", json=json_data, headers=headers)
+    assert rv.status_code == HTTPStatus.BAD_REQUEST
+
+
 def test_post_and_delete_registration_documents(session, client, jwt):
     with patch("strr_api.services.strr_pay.create_invoice", return_value=MOCK_INVOICE_RESPONSE):
         headers = create_header(jwt, [PUBLIC_USER])

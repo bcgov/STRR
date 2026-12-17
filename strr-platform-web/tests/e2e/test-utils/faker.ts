@@ -59,10 +59,15 @@ export function getFakeBusinessDetails (): PlatBusiness {
 
 export function getFakePlatformDetails (): { brands: StrrBrand[], listingSize: string } {
   const brandCount = faker.number.int({ min: 1, max: 3 })
-  const brands = Array.from({ length: brandCount }, () => ({
-    name: faker.company.name(),
-    website: faker.internet.url()
-  }))
+  const brands = Array.from({ length: brandCount }, (_, index) => {
+    const baseUrl = faker.internet.url()
+    // Ensure at least one brand exercises URLs > 500 chars (up to 2048 chars)
+    const website = index === 0 ? `${baseUrl}/listing?ref=${'a'.repeat(550)}` : baseUrl
+    return {
+      name: faker.company.name(),
+      website
+    }
+  })
   return {
     brands,
     listingSize: faker.helpers.arrayElement(['1000 or more', '250-999', '249 or less'])

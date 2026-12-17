@@ -96,7 +96,8 @@
           "type": "string"
         },
         "website": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 2048
         }
       },
       "required": [

@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "auto-approval"
-version = "1.0.1"
+version = "1.0.2"
 description = ""
 authors = []
 packages = [{include = "auto_approval", from = "src"}]
@@ -20,7 +20,7 @@ gunicorn = "^22.0.0"
 pg8000 = "^1.31.2"
 gcp-queue = { git = "https://github.com/bcgov/sbc-connect-common.git", subdirectory = "python/gcp-queue", branch = "main" }
 structured-logging = { git = "https://github.com/bcgov/sbc-connect-common.git", subdirectory = "python/structured-logging", branch = "main" }
-strr-api = {git = "https://github.com/bcgov/STRR.git", rev = "6a31a888e9c7a659031570b1a92e5f39bc41d27a", subdirectory = "strr-api"}
+strr-api = {git = "https://github.com/bcgov/STRR.git", rev = "ae4401b3202362bbd465c077faaa011beab56231", subdirectory = "strr-api"}
 nanoid = "^2.0.0"
 # Force zopfli >=0.4.0: 0.2.3 has no py3.13 wheel and fails to build (needs gcc)
 zopfli = ">=0.4.0"

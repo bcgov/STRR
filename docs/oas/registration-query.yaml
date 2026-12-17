@@ -17,12 +17,16 @@ info:
     url: 'https://opensource.org/license/bsd-3-clause'
 servers:
   - url: 'https://sandbox.api.connect.gov.bc.ca/strr/v1'
-    description: Sandbox / Test
+    description: Sandbox
+  - url: 'https://test.api.connect.gov.bc.ca/strr/v1'
+    description: Test
   - url: 'https://api.connect.gov.bc.ca/strr/v1'
     description: Production
 tags:
   - name: Registration Query
     description: Incremental CDC polling and targeted registration snapshot retrieval.
+  - name: Application Query
+    description: Incremental CDC polling for historical and renewal applications.
 security:
   - apiKeyAuth: []
 paths:
@@ -331,6 +335,62 @@ paths:
                 $ref: '#/components/schemas/ApiError'
         '403':
           description: Authenticated caller is not authorized to access this resource or requested query scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '429':
+          description: Rate limit exceeded (Apigee SpikeArrest 20 req/s). Retry with exponential backoff.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+
+  /applications:query:
+    post:
+      tags:
+        - Application Query
+      summary: Query historical and renewal applications
+      operationId: queryApplications
+      description: |-
+        Returns a paginated list of submitted historical and renewal application records for longitudinal tracking and funnel analysis.
+        - **HTTP Methods & Endpoint Paths:** Supports `POST` and `QUERY` on `/applications:query`, `/applications/:query`, `/applications/query`, and the `/v1/` prefixed equivalents (`/v1/applications:query`, `/v1/applications/:query`, `/v1/applications/query`).
+        - **Capability-Based Authorization:** Requires `strr.registrations:export` capability (evaluated before request schema validation).
+        - **Registration Filter (`hasRegistration`):** Defaults to `true` (`registration_id IS NOT NULL`). Set to `false` to include unlinked submitted applications. Unsubmitted `DRAFT` applications are always excluded.
+        - **Incremental Polling (`updatedSince`):** Filters applications using `COALESCE(modified, created)` at or after the given ISO-8601 timestamp with HMAC-signed keyset cursor pagination over `(COALESCE(modified, created) ASC, id ASC)`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApplicationQueryRequest'
+      responses:
+        '200':
+          description: Paginated list of application records with optional `nextCursor`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationQueryResponse'
+        '400':
+          description: Invalid request parameters (e.g., invalid cursor, invalid timestamp, or `limit` outside `1..500`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Missing or invalid API key (`x-apikey`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Authenticated caller lacks `strr.registrations:export` capability.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '429':
+          description: Rate limit exceeded (Apigee SpikeArrest 20 req/s). Retry with exponential backoff.
           content:
             application/json:
               schema:
@@ -727,6 +787,11 @@ components:
         - blRequired
         - rentalUnitSetupOption
         - hostType
+        - ownershipType
+        - rentalUnitSpaceType
+        - hostResidence
+        - isUnitOnPrincipalResidenceProperty
+        - numberOfRoomsForRent
       properties:
         parcelIdentifier:
           type: string
@@ -786,6 +851,209 @@ components:
           allOf:
             - $ref: '#/components/schemas/HostType'
           nullable: true
+        ownershipType:
+          type: string
+          enum: [OWN, RENT, CO_OWN, OTHER]
+          nullable: true
+          description: Property ownership arrangement.
+          example: OWN
+        rentalUnitSpaceType:
+          type: string
+          enum: [ENTIRE_HOME, SHARED_ACCOMMODATION]
+          nullable: true
+          description: Rental unit space configuration.
+          example: ENTIRE_HOME
+        hostResidence:
+          type: string
+          enum: [SAME_UNIT, ANOTHER_UNIT]
+          nullable: true
+          description: Host residence relationship to the rental unit.
+          example: SAME_UNIT
+        isUnitOnPrincipalResidenceProperty:
+          type: boolean
+          nullable: true
+          description: Whether the unit is located on a principal residence property.
+          example: true
+        numberOfRoomsForRent:
+          type: integer
+          nullable: true
+          description: Number of rooms available for rent in the unit.
+          example: 2
+
+    ApplicationQueryRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        hasRegistration:
+          type: boolean
+          nullable: true
+          default: true
+          description: When true (default), returns only submitted applications linked to a registration (`registration_id IS NOT NULL`). When false, returns all submitted applications (including unlinked ones); `DRAFT` applications are always excluded.
+        updatedSince:
+          type: string
+          format: date-time
+          nullable: true
+          description: Optional ISO-8601 timestamp for incremental CDC polling against application modification time.
+        cursor:
+          type: string
+          nullable: true
+          description: Opaque HMAC-signed keyset cursor returned by the previous page.
+        limit:
+          type: integer
+          nullable: true
+          minimum: 1
+          maximum: 500
+          default: 100
+          description: Maximum number of application records to return per page (1-500).
+
+    ApplicationStatus:
+      type: string
+      description: Application lifecycle status from `Application.Status` (`DRAFT` records are excluded from query results).
+      enum:
+        - DRAFT
+        - PAYMENT_DUE
+        - PAID
+        - AUTO_APPROVED
+        - PROVISIONALLY_APPROVED
+        - FULL_REVIEW_APPROVED
+        - PROVISIONAL_REVIEW
+        - ADDITIONAL_INFO_REQUESTED
+        - FULL_REVIEW
+        - DECLINED
+        - PROVISIONALLY_DECLINED
+        - PROVISIONAL
+        - NOC_PENDING
+        - NOC_EXPIRED
+        - PROVISIONAL_REVIEW_NOC_PENDING
+        - PROVISIONAL_REVIEW_NOC_EXPIRED
+
+    ApplicationUnitDetails:
+      type: object
+      nullable: true
+      additionalProperties: false
+      description: Fixed, typed projection of point-in-time host unit details from `application_json` (null for non-HOST applications or when absent).
+      properties:
+        parcelIdentifier:
+          type: string
+          nullable: true
+          example: 001-234-567
+        businessLicense:
+          type: string
+          nullable: true
+          example: BL-2026-001
+        businessLicenseExpiryDate:
+          type: string
+          format: date
+          nullable: true
+          example: '2026-12-31'
+        blExemptReason:
+          type: string
+          nullable: true
+          example: null
+        propertyType:
+          allOf:
+            - $ref: '#/components/schemas/PropertyType'
+          nullable: true
+        ownershipType:
+          type: string
+          enum: [OWN, RENT, CO_OWN, OTHER]
+          nullable: true
+          example: OWN
+        rentalUnitSpaceType:
+          type: string
+          enum: [ENTIRE_HOME, SHARED_ACCOMMODATION]
+          nullable: true
+          example: ENTIRE_HOME
+        hostResidence:
+          type: string
+          enum: [SAME_UNIT, ANOTHER_UNIT]
+          nullable: true
+          example: SAME_UNIT
+        isUnitOnPrincipalResidenceProperty:
+          type: boolean
+          nullable: true
+          example: true
+        numberOfRoomsForRent:
+          type: integer
+          nullable: true
+          example: 2
+        strataHotelRegistrationNumber:
+          type: string
+          nullable: true
+          example: null
+        prExemptReason:
+          allOf:
+            - $ref: '#/components/schemas/PrExemptReason'
+          nullable: true
+        strataHotelCategory:
+          allOf:
+            - $ref: '#/components/schemas/StrataHotelCategory'
+          nullable: true
+        rentalUnitSetupOption:
+          allOf:
+            - $ref: '#/components/schemas/RentalSpaceOption'
+          nullable: true
+        hostType:
+          allOf:
+            - $ref: '#/components/schemas/HostType'
+          nullable: true
+
+    ApplicationQueryItem:
+      type: object
+      required:
+        - applicationNumber
+        - registrationId
+        - registrationNumber
+        - applicationDate
+        - updatedDate
+        - applicationType
+        - status
+        - unitDetails
+      properties:
+        applicationNumber:
+          type: string
+          example: '12345678901234'
+        registrationId:
+          type: integer
+          nullable: true
+          example: 4821
+        registrationNumber:
+          type: string
+          nullable: true
+          example: H123456789
+        applicationDate:
+          type: string
+          format: date-time
+          nullable: true
+          example: '2026-01-15T00:00:00Z'
+        updatedDate:
+          type: string
+          format: date-time
+          nullable: true
+          example: '2026-09-07T18:42:11.203000Z'
+        applicationType:
+          type: string
+          enum: [registration, renewal]
+          example: registration
+        status:
+          $ref: '#/components/schemas/ApplicationStatus'
+        unitDetails:
+          $ref: '#/components/schemas/ApplicationUnitDetails'
+
+    ApplicationQueryResponse:
+      type: object
+      required:
+        - items
+        - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ApplicationQueryItem'
+        nextCursor:
+          type: string
+          nullable: true
+          description: Opaque cursor for fetching the next page, or null when complete.
 
     StrRequirements:
       type: object

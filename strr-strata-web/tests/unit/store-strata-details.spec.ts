@@ -65,4 +65,16 @@ describe('Strata Details Store', () => {
     expect(store.strataDetails.unitListings.additional).toHaveLength(1)
     expect(store.strataDetails.unitListings.additional[0]).toBe('Unit B')
   })
+
+  it('validates brand website up to 2048 characters and rejects > 2048 characters', () => {
+    const store = useStrrStrataDetailsStore()
+    const prefix = 'https://example.com/'
+    store.strataDetails.brand.name = 'Test Strata'
+
+    store.strataDetails.brand.website = prefix + 'a'.repeat(2048 - prefix.length)
+    expect(store.getStrataBrandSchema().safeParse(store.strataDetails.brand).success).toBe(true)
+
+    store.strataDetails.brand.website = prefix + 'a'.repeat(2049 - prefix.length)
+    expect(store.getStrataBrandSchema().safeParse(store.strataDetails.brand).success).toBe(false)
+  })
 })
