@@ -35,7 +35,7 @@ jobs:
     permissions:
       contents: write
       id-token: write
-    uses: bcgov/bcregistry-sre/.github/workflows/frontend-cd.yaml@e174092b408449f6bcb8a4d756c295cd72786faf # main
+    uses: bcgov/bcregistry-sre/.github/workflows/frontend-cd.yaml@f40079497f077c467750e5e6356f65cff3a10ed6 # main
     with:
       target: ${{ inputs.target }}
       app_name: "strr-examiner-ui"
