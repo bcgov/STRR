@@ -288,6 +288,7 @@ class ApplicationService:
             if registration:
                 registration.reviewer_id = reviewer.id
                 registration.decider_id = reviewer.id
+                registration.decision_date = datetime.now(timezone.utc)
                 registration.save()
 
                 event_name = (

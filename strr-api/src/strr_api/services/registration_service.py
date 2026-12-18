@@ -840,6 +840,7 @@ class RegistrationService:
         if status == RegistrationStatus.CANCELLED.value:
             registration.cancelled_date = datetime.now(timezone.utc)
         registration.decider_id = reviewer.id
+        registration.decision_date = datetime.now(timezone.utc)
         registration.save()
 
         reviewer_id = reviewer.id if reviewer else None
