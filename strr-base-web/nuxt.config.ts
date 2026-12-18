@@ -1,4 +1,5 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
+import { join, relative } from 'path'
 import { fileURLToPath } from 'url'
 import { defineNuxtConfig } from 'nuxt/config'
 // import { dirname, join } from 'path'
@@ -9,6 +10,9 @@ import { defineNuxtConfig } from 'nuxt/config'
 const isTestOrDev = ['test', 'development'].includes((process.env.NUXT_ENVIRONMENT_HEADER || '').toLowerCase())
 const isGtmIdEmpty = !(process.env.NUXT_GTM_ID?.trim() || '')
 const isGtmEnabled = !(isTestOrDev || isGtmIdEmpty)
+
+// this layer's path from the running app's node_modules, where Vite looks up the parent in a "parent > dep" entry
+const layerPath = relative(join(process.cwd(), 'node_modules'), fileURLToPath(new URL('.', import.meta.url)))
 
 export default defineNuxtConfig({
   compatibilityDate: '2026-10-15',
@@ -24,7 +28,8 @@ export default defineNuxtConfig({
       dedupe: ['pinia'] // to resolve nuxt-core-connect-account-store
     },
     optimizeDeps: { // pre-bundle deps used by this layer's plugins, prevents a page reload in dev when first loading an app
-      include: ['@gtm-support/vue-gtm', 'vue-country-flag-next']
+      // installed in this layer, so they may not resolve from the app: "layer > dep" makes Vite look for them here
+      include: [`${layerPath} > @gtm-support/vue-gtm`, `${layerPath} > vue-country-flag-next`]
     }
   },
 
@@ -46,6 +51,13 @@ export default defineNuxtConfig({
   tailwindcss: {
     viewer: false,
     exposeConfig: false
+  },
+
+  postcss: {
+    plugins: {
+      // added by @nuxtjs/tailwindcss, but Nuxt can't import it from Tailwind 3; not needed, as no plain CSS is nested
+      'tailwindcss/nesting': false
+    }
   },
 
   extends: ['@daxiom/nuxt-core-layer-test'],
