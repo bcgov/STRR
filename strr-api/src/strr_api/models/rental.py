@@ -309,19 +309,19 @@ class Registration(Versioned, BaseModel):
         needs_latest_app = bool(filter_criteria.approval_methods) or bool(filter_criteria.noc_statuses)
         needs_renewal_regs = bool(filter_criteria.approval_methods) and filter_criteria.examiner_reviewed is not True
 
-        latest_app = None
-        if needs_latest_app:
-            latest_app = (
-                select(
-                    Application.registration_id.label("registration_id"),
-                    Application.status.label("status"),
-                    Application.decider_id.label("decider_id"),
-                )
-                .where(Application.registration_id.isnot(None), cls._application_filed_condition())
-                .distinct(Application.registration_id)
-                .order_by(Application.registration_id, Application.application_date.desc(), Application.id.desc())
-                .subquery("latest_app")
+        # The latest filed application per registration: always built, but only joined when a filter uses it
+        latest_app = (
+            select(
+                Application.registration_id.label("registration_id"),
+                Application.status.label("status"),
+                Application.decider_id.label("decider_id"),
             )
+            .where(Application.registration_id.isnot(None), cls._application_filed_condition())
+            .distinct(Application.registration_id)
+            .order_by(Application.registration_id, Application.application_date.desc(), Application.id.desc())
+            .subquery("latest_app")
+        )
+        if needs_latest_app:
             query = query.outerjoin(latest_app, latest_app.c.registration_id == Registration.id)
 
         renewal_regs = None
