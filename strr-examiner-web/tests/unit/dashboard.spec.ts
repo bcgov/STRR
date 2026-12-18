@@ -875,9 +875,22 @@ describe('Examiner Dashboard Page', () => {
         nocStatus: undefined,
         renewalStatus: ApplicationStatus.PROVISIONAL_REVIEW_NOC_EXPIRED,
         expected: 'NOC - Expired'
+      },
+      // an older renewal still awaiting review doesn't keep it in Review Renew
+      {
+        nocStatus: undefined,
+        renewalStatus: ApplicationStatus.PROVISIONAL_REVIEW_NOC_PENDING,
+        expected: 'NOC - Pending',
+        olderRenewalStatus: ApplicationStatus.PROVISIONAL_REVIEW
+      },
+      {
+        nocStatus: undefined,
+        renewalStatus: ApplicationStatus.PROVISIONAL_REVIEW_NOC_EXPIRED,
+        expected: 'NOC - Expired',
+        olderRenewalStatus: ApplicationStatus.PROVISIONAL_REVIEW
       }
-    ])('shows $expected for a $nocStatus registration with a $renewalStatus renewal', (
-      { nocStatus, renewalStatus, expected }
+    ])('shows $expected for a $nocStatus registration with a $renewalStatus renewal (older: $olderRenewalStatus)', (
+      { nocStatus, renewalStatus, expected, olderRenewalStatus }
     ) => {
       const reg = {
         ...mockHostRegistration,
@@ -885,11 +898,17 @@ describe('Examiner Dashboard Page', () => {
         header: {
           ...mockHostRegistration.header,
           decider: {},
-          applications: [{ applicationType: 'renewal', applicationStatus: renewalStatus, decider: {} }]
+          applications: [
+            { applicationType: 'renewal', applicationStatus: renewalStatus, decider: {} },
+            ...(olderRenewalStatus
+              ? [{ applicationType: 'renewal', applicationStatus: olderRenewalStatus, decider: {} }]
+              : [])
+          ]
         }
       }
 
       expect(wrapper.vm.getRegistrationSubStatus(reg)).toBe(expected)
+      expect(wrapper.vm.shouldShowRenewalBadge(reg)).toBe(false)
     })
 
     it('shows Approved instead of Review Renew when latest renewal application has a decider', () => {

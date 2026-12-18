@@ -3197,34 +3197,43 @@ def test_search_registrations_review_renew_counts_only_decisions_after_the_renew
 
 # An NOC on the registration, or on the renewal awaiting review, as (registration NOC, renewal status, NOC filter)
 @pytest.mark.parametrize(
-    "registration_noc, renewal_status, noc_filter",
+    "registration_noc, renewal_status, noc_filter, older_renewal_awaits_review",
     [
-        (RegistrationNocStatus.NOC_PENDING, Application.Status.PROVISIONAL_REVIEW, "NOC_PENDING"),
-        (None, Application.Status.PROVISIONAL_REVIEW_NOC_PENDING, "NOC_PENDING"),
-        (None, Application.Status.PROVISIONAL_REVIEW_NOC_EXPIRED, "NOC_EXPIRED"),
+        (RegistrationNocStatus.NOC_PENDING, Application.Status.PROVISIONAL_REVIEW, "NOC_PENDING", False),
+        (None, Application.Status.PROVISIONAL_REVIEW_NOC_PENDING, "NOC_PENDING", False),
+        (None, Application.Status.PROVISIONAL_REVIEW_NOC_EXPIRED, "NOC_EXPIRED", False),
+        (None, Application.Status.PROVISIONAL_REVIEW_NOC_PENDING, "NOC_PENDING", True),
+        (None, Application.Status.PROVISIONAL_REVIEW_NOC_EXPIRED, "NOC_EXPIRED", True),
     ],
 )
 @patch("strr_api.services.strr_pay.create_invoice", return_value=MOCK_INVOICE_RESPONSE)
 def test_search_registrations_noc_includes_renewals_and_not_review_renew(
-    mock_create_invoice, session, client, jwt, registration_noc, renewal_status, noc_filter
+    mock_create_invoice, session, client, jwt, registration_noc, renewal_status, noc_filter, older_renewal_awaits_review
 ):
-    """Test that a registration with an NOC on it or on its renewal is in the NOC filter, and not in Review Renew."""
+    """Test that a registration with an NOC on it or on its renewal is in the NOC filter, and not in Review Renew.
+
+    An NOC on the latest renewal also keeps it out of Review Renew when an older renewal still awaits review.
+    """
     from nanoid import generate
 
     application, registration, staff_headers = _create_approved_host_registration(client, jwt)
     registration_number = registration.registration_number
     session.refresh(application)
-    session.add(
-        Application(
-            application_json=application.application_json,
-            application_number=generate(alphabet="0123456789", size=14),
-            type=ApplicationType.RENEWAL.value,
-            registration_type=application.registration_type,
-            status=renewal_status.value,
-            registration_id=registration.id,
-            application_date=application.application_date + timedelta(days=365),
+    renewals = [(renewal_status, 365)]
+    if older_renewal_awaits_review:
+        renewals.insert(0, (Application.Status.PROVISIONAL_REVIEW, 300))
+    for status, days_after in renewals:
+        session.add(
+            Application(
+                application_json=application.application_json,
+                application_number=generate(alphabet="0123456789", size=14),
+                type=ApplicationType.RENEWAL.value,
+                registration_type=application.registration_type,
+                status=status.value,
+                registration_id=registration.id,
+                application_date=application.application_date + timedelta(days=days_after),
+            )
         )
-    )
     registration.decider_id = None
     registration.noc_status = registration_noc
     session.add(registration)

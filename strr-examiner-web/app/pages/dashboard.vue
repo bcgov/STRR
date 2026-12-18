@@ -324,11 +324,17 @@ const getRequirementsColumn = (app: HousApplicationResponse) => {
 /**
  * Same predicate as the API's reviewRenew filter: any renewal (not only the latest application) still in the
  * provisional review queue with no decider, no registration-level decision made on or after the latest such renewal
- * was submitted, and no NOC. A newer application, such as a draft renewal, mustn't hide an older renewal that still
- * awaits review, and a decision made before a renewal was submitted doesn't count as its review.
+ * was submitted, and no NOC on the registration or its latest application. A newer application, such as a draft
+ * renewal, mustn't hide an older renewal that still awaits review, and a decision made before a renewal was submitted
+ * doesn't count as its review.
  */
 const isReviewRenew = (reg: HousRegistrationResponse): boolean => {
-  if (reg.nocStatus) {
+  const latestStatus = getLatestRegistrationApplicationStatus(reg)
+  if (
+    reg.nocStatus ||
+    latestStatus === ApplicationStatus.PROVISIONAL_REVIEW_NOC_PENDING ||
+    latestStatus === ApplicationStatus.PROVISIONAL_REVIEW_NOC_EXPIRED
+  ) {
     return false
   }
   const pendingRenewals = (reg.header?.applications ?? []).filter(app =>

@@ -306,7 +306,8 @@ class Registration(Versioned, BaseModel):
         from strr_api.models.application import Application
 
         sub_status_conditions = []
-        needs_latest_app = bool(filter_criteria.approval_methods) or bool(filter_criteria.noc_statuses)
+        needs_review_renew = bool(filter_criteria.approval_methods) or filter_criteria.review_renew is True
+        needs_latest_app = needs_review_renew or bool(filter_criteria.noc_statuses)
         needs_renewal_regs = bool(filter_criteria.approval_methods) and filter_criteria.examiner_reviewed is not True
 
         # The latest filed application per registration: always built, but only joined when a filter uses it
@@ -340,8 +341,8 @@ class Registration(Versioned, BaseModel):
 
         # Built once and shared: the Approved filter excludes the rows that the Review Renew filter selects.
         review_renew_condition = None
-        if filter_criteria.approval_methods or filter_criteria.review_renew is True:
-            query, review_renew_condition = cls._review_renew_condition(query)
+        if needs_review_renew:
+            query, review_renew_condition = cls._review_renew_condition(query, latest_app)
 
         if filter_criteria.approval_methods:
             sub_status_conditions.append(
@@ -729,13 +730,15 @@ class Registration(Versioned, BaseModel):
         return db.or_(*filter_conditions)
 
     @classmethod
-    def _review_renew_condition(cls, query):
+    def _review_renew_condition(cls, query, latest_app):
         """Join the renewals awaiting review and return the query with the SQL condition for them.
 
         A registration matches when all are true:
         - one of its renewals is in the provisional review queue with no decision
         - no examiner decision on the registration was made on or after the latest such renewal was submitted
-        - it has no NOC, which puts it in the NOC queue instead
+        - neither it nor its latest filed application has an NOC, which puts it in the NOC queue instead
+
+        `latest_app` is the latest filed application per registration, which the caller joins to the query.
 
         Each provisionally approved renewal needs its own review, so a decision made before the renewal was submitted,
         such as last year's review or the approval of the original application, doesn't count. A decision made after
@@ -773,6 +776,15 @@ class Registration(Versioned, BaseModel):
         return query, db.and_(
             pending_renewal_regs.c.registration_id.isnot(None),
             Registration.noc_status.is_(None),
+            db.or_(
+                latest_app.c.status.is_(None),
+                latest_app.c.status.notin_(
+                    [
+                        Application.Status.PROVISIONAL_REVIEW_NOC_PENDING.value,
+                        Application.Status.PROVISIONAL_REVIEW_NOC_EXPIRED.value,
+                    ]
+                ),
+            ),
             db.or_(
                 Registration.decider_id.is_(None),
                 Registration.decision_date.is_(None),
