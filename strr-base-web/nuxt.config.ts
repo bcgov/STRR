@@ -1,6 +1,6 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
-import { join, relative } from 'path'
-import { fileURLToPath } from 'url'
+import { join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { defineNuxtConfig } from 'nuxt/config'
 // import { dirname, join } from 'path'
 
