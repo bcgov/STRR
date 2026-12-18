@@ -22,17 +22,22 @@ import traceback
 
 from flask import Flask
 from flask_migrate import Migrate
+from sqlalchemy import and_
 from sqlalchemy import exists
 from sqlalchemy import func
+from sqlalchemy import or_
 from strr_api.enums.enum import ApplicationType
 from strr_api.enums.enum import RegistrationStatus
 from strr_api.models import CustomerInteraction
 from strr_api.models import db
 from strr_api.models.application import Application
 from strr_api.models.rental import Registration
+from strr_api.services.application_service import RENEWAL_APPROVED_STATES
+from strr_api.services.application_service import RENEWAL_FINISHED_STATES
 from strr_api.services.email_service import EmailService
 from strr_api.services.events_service import Events
 from strr_api.services.events_service import EventsService
+from strr_api.utils.renewal_window import RenewalWindow
 
 from renewal_reminders.config import _Config
 from renewal_reminders.config import CONFIGURATION
@@ -46,6 +51,36 @@ setup_logging(os.path.join(os.path.abspath(os.path.dirname(__file__)), "logging.
 def renewal_job_key(target_date: datetime = datetime.now(timezone.utc), days: int = 0) -> str:
     """create a job key for this particular type of run."""
     return f"{target_date.year}:RENEWAL_REMINDER:{days}"
+
+
+def has_renewal_in_progress_or_approved(registration: Registration) -> bool:
+    """Return True if the registration's renewal is under way, so later reminders aren't needed.
+
+    This is the rule /todos uses to hide Renew: a submitted renewal that is still in progress,
+    whenever it was submitted, or a renewal submitted in the current renewal window that was
+    approved, provisionally or in full. A renewal approved in an earlier window, a declined
+    renewal, a draft and a renewal waiting for payment don't count.
+    """
+    window_start = RenewalWindow.for_registration(registration).start_utc
+    not_in_progress = [
+        Application.Status.DRAFT.value,
+        Application.Status.PAYMENT_DUE.value,
+        *[status.value for status in RENEWAL_FINISHED_STATES],
+    ]
+    approved = [status.value for status in RENEWAL_APPROVED_STATES]
+    return db.session.query(
+        exists().where(
+            Application.registration_id == registration.id,
+            Application.type == ApplicationType.RENEWAL.value,
+            or_(
+                Application.status.notin_(not_in_progress),
+                and_(
+                    Application.status.in_(approved),
+                    Application.application_date >= window_start,
+                ),
+            ),
+        )
+    ).scalar()
 
 
 def send_forty_days_reminder(app, registration_type):
@@ -111,18 +146,7 @@ def send_three_days_reminder(app, registration_type):
         ).all()
         app.logger.info(f"Found {len(registrations)} active registrations expiring in 3 days.")
         for reg in registrations:
-            renewal_application = (
-                Application.query.filter(
-                    Application.registration_id == reg.id,
-                    Application.type == ApplicationType.RENEWAL.value,
-                )
-                .order_by(Application.id.desc())
-                .first()
-            )
-            if not renewal_application or renewal_application.status in [
-                Application.Status.DRAFT,
-                Application.Status.PAYMENT_DUE,
-            ]:
+            if not has_renewal_in_progress_or_approved(reg):
                 app.logger.info(f"Sending reminder for registration ID: {reg.id}")
                 EmailService.send_renewal_reminder_for_registration(
                     registration=reg, interaction=job_key
@@ -157,18 +181,7 @@ def send_fourteen_days_reminder(app, registration_type):
         ).all()
         app.logger.info(f"Found {len(registrations)} active registrations expiring in 14 days.")
         for reg in registrations:
-            renewal_application = (
-                Application.query.filter(
-                    Application.registration_id == reg.id,
-                    Application.type == ApplicationType.RENEWAL.value,
-                )
-                .order_by(Application.id.desc())
-                .first()
-            )
-            if not renewal_application or renewal_application.status in [
-                Application.Status.DRAFT,
-                Application.Status.PAYMENT_DUE,
-            ]:
+            if not has_renewal_in_progress_or_approved(reg):
                 app.logger.info(f"Sending reminder for registration ID: {reg.id}")
                 EmailService.send_renewal_reminder_for_registration(
                     registration=reg, interaction=job_key
@@ -239,18 +252,7 @@ def send_thirty_days_reminder_for_strata_hotels(app):
         ).all()
         app.logger.info(f"Found {len(registrations)} active registrations expiring in 30 days.")
         for reg in registrations:
-            renewal_application = (
-                Application.query.filter(
-                    Application.registration_id == reg.id,
-                    Application.type == ApplicationType.RENEWAL.value,
-                )
-                .order_by(Application.id.desc())
-                .first()
-            )
-            if not renewal_application or renewal_application.status in [
-                Application.Status.DRAFT,
-                Application.Status.PAYMENT_DUE,
-            ]:
+            if not has_renewal_in_progress_or_approved(reg):
                 app.logger.info(f"Sending reminder for registration ID: {reg.id}")
                 EmailService.send_renewal_reminder_for_registration(
                     registration=reg, interaction=job_key
