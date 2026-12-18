@@ -207,7 +207,9 @@
     "colorMode.preference": "light",
     "colorMode.fallback": "light",
     "vite.optimizeDeps.include": [
-      "keycloak-js"
+      "keycloak-js",
+      "@gtm-support/vue-gtm",
+      "vue-country-flag-next"
     ],
     "runtimeConfig.public.keycloakAuthUrl": "env:NUXT_KEYCLOAK_AUTH_URL",
     "runtimeConfig.public.keycloakRealm": "env:NUXT_KEYCLOAK_REALM",
