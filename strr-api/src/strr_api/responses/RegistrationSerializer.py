@@ -3,7 +3,7 @@ Registration response objects.
 """
 
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Any, Optional
 
 from strr_api.enums.enum import RegistrationStatus, RegistrationType
@@ -458,9 +458,15 @@ class RegistrationSerializer:
         return latest_application.application_json.get("registration", {}).get("strRequirements", {})
 
     @classmethod
-    def serialize_for_query(cls, registration: Registration, include_pii: bool = False) -> dict[str, Any]:
+    def serialize_for_query(
+        cls,
+        registration: Registration,
+        include_pii: bool = False,
+        effective_updated_date: Optional[datetime] = None,
+    ) -> dict[str, Any]:
         """Serialize a registration into an OpenAPI-compliant query snapshot."""
         reg_type = cls._enum_val(registration.registration_type)
+        effective_updated = effective_updated_date or registration.updated_date
         snapshot: dict[str, Any] = {
             "registrationId": registration.id,
             "registrationNumber": registration.registration_number,
@@ -468,7 +474,7 @@ class RegistrationSerializer:
             "status": cls._enum_val(registration.status),
             "startDate": cls._to_iso_z(registration.start_date),
             "expiryDate": cls._to_iso_z(registration.expiry_date),
-            "updatedDate": cls._to_iso_z(registration.updated_date),
+            "updatedDate": cls._to_iso_z(effective_updated),
             "cancelledDate": cls._to_iso_z(registration.cancelled_date),
         }
 
@@ -685,10 +691,15 @@ class RegistrationSerializer:
         return getattr(val, "value", getattr(val, "name", str(val))) if val is not None else None
 
     @staticmethod
-    def _to_iso_z(dt: Optional[datetime | date]) -> Optional[str]:
+    def to_iso_z(dt: Optional[datetime | date]) -> Optional[str]:
+        """Format a date or datetime as ISO-8601 UTC string with trailing Z (treating naive datetimes as UTC)."""
         if not dt:
             return None
         if isinstance(dt, datetime):
-            iso = dt.isoformat()
-            return f"{iso}Z" if not iso.endswith("Z") and "+" not in iso and "-" not in iso[-6:] else iso
+            aware = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+            return aware.isoformat().replace("+00:00", "Z")
         return dt.strftime("%Y-%m-%d")
+
+    @classmethod
+    def _to_iso_z(cls, dt: Optional[datetime | date]) -> Optional[str]:
+        return cls.to_iso_z(dt)

@@ -33,7 +33,7 @@
 # POSSIBILITY OF SUCH DAMAGE.
 """Integration tests for machine-to-machine /registrations:query endpoint."""
 
-# pylint: disable=redefined-outer-name,too-many-arguments,too-many-positional-arguments
+# pylint: disable=redefined-outer-name,too-many-arguments,too-many-positional-arguments,too-many-lines
 
 from datetime import datetime, timedelta, timezone
 from http import HTTPStatus
@@ -41,8 +41,12 @@ from pathlib import Path
 
 import pytest
 import yaml
+from sql_versioning import versioned_session
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
-from strr_api.enums.enum import OAuthScope, PropertyType, RegistrationStatus, RegistrationType
+from strr_api.enums.enum import OAuthScope, PropertyType, RegistrationStatus, RegistrationType, StrataHotelCategory
 from strr_api.models import (
     Address,
     Application,
@@ -51,6 +55,7 @@ from strr_api.models import (
     PlatformBrand,
     PlatformRegistration,
     PlatformRepresentative,
+    PropertyContact,
     PropertyManager,
     Registration,
     RentalProperty,
@@ -59,6 +64,7 @@ from strr_api.models import (
     StrataHotelRegistration,
     StrataHotelRepresentative,
     User,
+    db,
 )
 from strr_api.services.application_service import ApplicationService
 from strr_api.services.registration_service import RegistrationService
@@ -866,3 +872,704 @@ def test_query_expired_cursor_rejected(client, app, auth_header_export_pii):
     )
     assert_status(rv, HTTPStatus.BAD_REQUEST)
     assert "expired" in rv.json.get("message", "").lower()
+
+
+def test_query_cdc_updated_date_reflects_max_changed_watermark(
+    client, session, auth_header_export_pii, auth_header_read_only, integration_account_id
+):
+    """Returned updatedDate reflects effective max_changed across registrations and history, never stale updated_date."""
+    seeded = seed_serializable_host_registration(
+        session,
+        account_id=integration_account_id,
+        registration_number="H466CDC001",
+    )
+    reg_id = seeded["registration_id"]
+    session.commit()
+
+    # Simulate legacy Prod/Test state where registrations_history.changed is much newer than registrations.updated_date.
+    stale_ts = datetime(2025, 1, 15, 12, 0, 0)
+    newer_ts = datetime(2026, 12, 16, 7, 5, 24, 123456)
+    session.execute(
+        text("UPDATE registrations SET updated_date = :stale WHERE id = :id"),
+        {"stale": stale_ts, "id": reg_id},
+    )
+    session.execute(
+        text("""
+            INSERT INTO registrations_history (
+                id, registration_type, registration_number, sbc_account_id, status,
+                start_date, expiry_date, updated_date, user_id, version, changed
+            )
+            SELECT id, registration_type, registration_number, sbc_account_id, status,
+                   start_date, expiry_date, updated_date, user_id, version + 1, :newer
+            FROM registrations WHERE id = :id
+            """),
+        {"newer": newer_ts, "id": reg_id},
+    )
+    session.commit()
+
+    rv_cdc = client.post(
+        "/registrations:query",
+        json={"updatedSince": "2026-12-16T00:00:00Z", "limit": 500},
+        headers=auth_header_export_pii,
+    )
+    assert_status(rv_cdc, HTTPStatus.OK)
+    cdc_item = next(i for i in rv_cdc.json["items"] if i["registrationNumber"] == "H466CDC001")
+    assert cdc_item["updatedDate"] == "2026-12-16T07:05:24.123456Z"
+
+    # Targeted lookup returns the same effective updatedDate watermark.
+    rv_tgt = client.post(
+        "/registrations:query",
+        json={"registrationNumbers": ["H466CDC001"]},
+        headers=auth_header_read_only,
+    )
+    assert_status(rv_tgt, HTTPStatus.OK)
+    assert rv_tgt.json["items"][0]["updatedDate"] == "2026-12-16T07:05:24.123456Z"
+
+
+def test_query_address_update_with_null_registration_json_advances_cdc(
+    client, session, monkeypatch, auth_header_export_pii, integration_account_id
+):
+    """update_host_unit_address with registration_json=None and unchanged jurisdiction still advances CDC."""
+    seeded = seed_serializable_host_registration(
+        session,
+        account_id=integration_account_id,
+        registration_number="H466ADDR01",
+    )
+    reg = session.get(Registration, seeded["registration_id"])
+    old_ts = datetime(2025, 2, 1, 0, 0, 0)
+    reg.registration_json = None
+    session.commit()
+    session.execute(
+        text("UPDATE registrations SET updated_date = :old WHERE id = :id"),
+        {"old": old_ts, "id": reg.id},
+    )
+    session.execute(
+        text("DELETE FROM registrations_history WHERE id = :id AND changed > :old"),
+        {"old": old_ts, "id": reg.id},
+    )
+    session.execute(
+        text("DELETE FROM rental_properties_history WHERE registration_id = :id AND changed > :old"),
+        {"old": old_ts, "id": reg.id},
+    )
+    session.commit()
+
+    user = User(username="addr-cdc-tester")
+    session.add(user)
+    session.flush()
+    reg = session.get(Registration, seeded["registration_id"])
+    monkeypatch.setattr(
+        RegistrationService,
+        "_update_jurisdiction_for_address",
+        staticmethod(lambda _reg: None),
+    )
+    RegistrationService.update_host_unit_address(
+        reg,
+        {"streetName": "999 Updated Way", "jurisdiction": reg.rental_property.jurisdiction},
+        user,
+    )
+    assert reg.updated_date > old_ts
+
+    rv = client.post(
+        "/registrations:query",
+        json={"updatedSince": "2026-01-01T00:00:00Z", "limit": 500},
+        headers=auth_header_export_pii,
+    )
+    assert_status(rv, HTTPStatus.OK)
+    item = next(i for i in rv.json["items"] if i["registrationNumber"] == "H466ADDR01")
+    assert item["unitAddress"]["streetName"] == "999 Updated Way"
+
+
+def test_query_offset_updated_since_and_cross_offset_cursor_parity(
+    client, session, auth_header_export_pii, integration_account_id
+):
+    """Equivalent -07:00 and Z updatedSince timestamps share scopeHash and match naive UTC storage."""
+    s1 = seed_serializable_host_registration(
+        session, account_id=integration_account_id, registration_number="H466OFF001"
+    )
+    s2 = seed_serializable_host_registration(
+        session, account_id=integration_account_id, registration_number="H466OFF002"
+    )
+    s3 = seed_serializable_host_registration(
+        session, account_id=integration_account_id, registration_number="H466OFF003"
+    )
+    session.commit()
+
+    ts1 = datetime(2026, 9, 20, 11, 59, 59)
+    ts2 = datetime(2026, 9, 20, 12, 0, 0)
+    ts3 = datetime(2026, 9, 20, 13, 0, 0)
+    for sid, ts in ((s1["registration_id"], ts1), (s2["registration_id"], ts2), (s3["registration_id"], ts3)):
+        session.execute(text("UPDATE registrations SET updated_date = :ts WHERE id = :id"), {"ts": ts, "id": sid})
+        session.execute(text("DELETE FROM registrations_history WHERE id = :id"), {"id": sid})
+        session.execute(text("DELETE FROM rental_properties_history WHERE registration_id = :id"), {"id": sid})
+    session.commit()
+
+    # 2026-09-20T05:00:00-07:00 == 2026-09-20T12:00:00Z -> excludes H466OFF001, includes H466OFF002 & H466OFF003
+    rv1 = client.post(
+        "/registrations:query",
+        json={"updatedSince": "2026-09-20T05:00:00-07:00", "limit": 1},
+        headers=auth_header_export_pii,
+    )
+    assert_status(rv1, HTTPStatus.OK)
+    assert rv1.json["items"][0]["registrationNumber"] == "H466OFF002"
+    assert rv1.json["items"][0]["updatedDate"] == "2026-09-20T12:00:00Z"
+    assert rv1.json["nextCursor"] is not None
+
+    # Resume page 2 using the equivalent Z representation -> same scopeHash!
+    rv2 = client.post(
+        "/registrations:query",
+        json={"updatedSince": "2026-09-20T12:00:00Z", "limit": 1, "cursor": rv1.json["nextCursor"]},
+        headers=auth_header_export_pii,
+    )
+    assert_status(rv2, HTTPStatus.OK)
+    assert rv2.json["items"][0]["registrationNumber"] == "H466OFF003"
+
+
+def test_query_input_hardening_auth_order_and_sanitized_500(
+    client, jwt, monkeypatch, auth_header_read_only, auth_header_export_pii
+):
+    """Auth precedes schema check; null regNums rejected for read-only; no users row on 403; empty/500 safe."""
+    no_scope_headers = create_header(
+        jwt,
+        roles=[],
+        username="no-scope-client",
+        sub="no-scope-reg-query-sub",
+        idp_userid="no-scope-reg-query-idp",
+        additional_claims={"scope": ""},
+    )
+    assert_status(
+        client.post("/registrations:query", json={"limit": 0, "unknown": 1}, headers=no_scope_headers),
+        HTTPStatus.FORBIDDEN,
+    )
+    assert User.query.filter_by(sub="no-scope-reg-query-sub").first() is None
+
+    ro_fresh_headers = create_header(
+        jwt,
+        roles=[],
+        username="ro-fresh-client",
+        sub="ro-fresh-reg-query-sub",
+        idp_userid="ro-fresh-reg-query-idp",
+        additional_claims={"scope": READ_SCOPE},
+    )
+    assert_status(
+        client.post("/registrations:query", json={"registrationNumbers": None}, headers=ro_fresh_headers),
+        HTTPStatus.FORBIDDEN,
+    )
+    assert_status(
+        client.post("/registrations:query", json={"limit": 0, "unknown": 1}, headers=ro_fresh_headers),
+        HTTPStatus.FORBIDDEN,
+    )
+    assert User.query.filter_by(sub="ro-fresh-reg-query-sub").first() is None
+    assert_status(
+        client.post("/registrations:query", json={"registrationNumbers": None}, headers=auth_header_read_only),
+        HTTPStatus.FORBIDDEN,
+    )
+
+    for bad_body in ({"updatedSince": ""}, {"cursor": ""}, {"limit": True}, []):
+        assert_status(client.post("/registrations:query", json=bad_body, headers=auth_header_export_pii), 400)
+
+    bad_semantic_headers = create_header(
+        jwt,
+        roles=[],
+        username="bad-semantic-reg-user",
+        sub="bad-semantic-reg-query-sub",
+        idp_userid="bad-semantic-reg-query-idp",
+        additional_claims={"scope": f"{READ_SCOPE} {EXPORT_SCOPE}"},
+    )
+    for bad_semantic in ({"updatedSince": ""}, {"cursor": "bad.cursor"}):
+        assert_status(
+            client.post("/registrations:query", json=bad_semantic, headers=bad_semantic_headers),
+            HTTPStatus.BAD_REQUEST,
+        )
+        assert User.query.filter_by(sub="bad-semantic-reg-query-sub").first() is None
+    assert_status(
+        client.post(
+            "/registrations:query",
+            data="{bad-json",
+            content_type="application/json",
+            headers=auth_header_export_pii,
+        ),
+        HTTPStatus.BAD_REQUEST,
+    )
+
+    monkeypatch.setattr(
+        RegistrationService,
+        "execute_query",
+        classmethod(lambda _cls, **_kwargs: (_ for _ in ()).throw(RuntimeError("secret-pg-leak"))),
+    )
+    rv_500 = client.post("/registrations:query", json={}, headers=auth_header_export_pii)
+    assert_status(rv_500, HTTPStatus.INTERNAL_SERVER_ERROR)
+    assert rv_500.json.get("message") == "An internal error occurred while querying registrations."
+    assert "secret-pg-leak" not in rv_500.get_data(as_text=True)
+
+
+def test_query_cdc_tracks_platform_and_strata_hotel_history_updates(
+    client, session, auth_header_export_pii, auth_header_read_only, integration_account_id
+):
+    """Direct edits to Platform or StrataHotel advance CDC via platforms_history and strata_hotels_history."""
+    versioned_session(session)
+    plat_reg = seed_platform_registration(session, account_id=integration_account_id, registration_number="PL466CDC01")
+    strata_reg = seed_strata_hotel_registration(
+        session, account_id=integration_account_id, registration_number="ST466CDC01"
+    )
+    session.commit()
+
+    old_ts = datetime(2025, 1, 1, 0, 0, 0)
+    plat_id = plat_reg.platform_registration.platform_id
+    strata_id = strata_reg.strata_hotel_registration.strata_hotel_id
+    for reg_id in (plat_reg.id, strata_reg.id):
+        session.execute(
+            text("UPDATE registrations SET updated_date = :old WHERE id = :id"), {"old": old_ts, "id": reg_id}
+        )
+        session.execute(text("DELETE FROM registrations_history WHERE id = :id"), {"id": reg_id})
+        session.execute(text("DELETE FROM platform_registration_history WHERE registration_id = :id"), {"id": reg_id})
+        session.execute(
+            text("DELETE FROM strata_hotel_registration_history WHERE registration_id = :id"), {"id": reg_id}
+        )
+    session.execute(text("DELETE FROM platforms_history WHERE id = :id"), {"id": plat_id})
+    session.execute(text("DELETE FROM strata_hotels_history WHERE id = :id"), {"id": strata_id})
+    session.commit()
+
+    # Exercise ORM sql_versioning on both Platform and StrataHotel without touching Registration.
+    plat_reg = session.get(Registration, plat_reg.id)
+    strata_reg = session.get(Registration, strata_reg.id)
+    plat_reg.platform_registration.platform.legal_name = "Updated Platform Corp."
+    plat_reg.platform_registration.platform.save()
+    strata_reg.strata_hotel_registration.strata_hotel.category = StrataHotelCategory.FULL_SERVICE
+    strata_reg.strata_hotel_registration.strata_hotel.save()
+
+    rv_cdc = client.post(
+        "/registrations:query",
+        json={"updatedSince": "2026-01-01T00:00:00Z", "limit": 500},
+        headers=auth_header_export_pii,
+    )
+    assert_status(rv_cdc, HTTPStatus.OK)
+    by_num = {item["registrationNumber"]: item for item in rv_cdc.json["items"]}
+    assert by_num["PL466CDC01"]["businessDetails"]["legalName"] == "Updated Platform Corp."
+    assert by_num["PL466CDC01"]["updatedDate"] >= "2026-01-01T00:00:00Z"
+    assert by_num["ST466CDC01"]["strataHotelDetails"]["category"] == "FULL_SERVICE"
+    assert by_num["ST466CDC01"]["updatedDate"] >= "2026-01-01T00:00:00Z"
+
+    rv_tgt = client.post(
+        "/registrations:query",
+        json={"registrationNumbers": ["PL466CDC01", "ST466CDC01"]},
+        headers=auth_header_read_only,
+    )
+    assert_status(rv_tgt, HTTPStatus.OK)
+    tgt_by_num = {item["registrationNumber"]: item for item in rv_tgt.json["items"]}
+    assert tgt_by_num["PL466CDC01"]["updatedDate"] == by_num["PL466CDC01"]["updatedDate"]
+    assert tgt_by_num["ST466CDC01"]["updatedDate"] == by_num["ST466CDC01"]["updatedDate"]
+
+
+def test_query_address_update_rolls_back_atomically_on_failure(session, monkeypatch, integration_account_id):
+    """Unexpected failure during update_host_unit_address leaves no partial address commit without updated_date bump."""
+    seeded = seed_serializable_host_registration(
+        session,
+        account_id=integration_account_id,
+        registration_number="H466ATM001",
+    )
+    user = User(username="atomic-addr-tester")
+    session.add(user)
+    session.commit()
+
+    reg = session.get(Registration, seeded["registration_id"])
+    orig_street = reg.rental_property.address.street_address
+    orig_updated = reg.updated_date
+
+    monkeypatch.setattr(
+        RegistrationService,
+        "_update_jurisdiction_for_address",
+        staticmethod(lambda _reg: (_ for _ in ()).throw(RuntimeError("unexpected-geocode-crash"))),
+    )
+    with pytest.raises(RuntimeError, match="unexpected-geocode-crash"):
+        RegistrationService.update_host_unit_address(reg, {"streetName": "Partial Commit St"}, user)
+    session.rollback()
+
+    reloaded = session.get(Registration, seeded["registration_id"])
+    assert reloaded.rental_property.address.street_address == orig_street
+    assert reloaded.updated_date == orig_updated
+
+
+def test_query_consistent_snapshot_under_interleaved_update(
+    app, db_engine, jwt, monkeypatch, integration_account_id
+):  # pylint: disable=too-many-locals,too-many-statements
+    """Targeted lookup and CDC query read models and watermarks from one PostgreSQL REPEATABLE READ snapshot."""
+    t1 = datetime(2026, 9, 1, 10, 0, 0)
+    t2 = datetime(2026, 9, 1, 12, 0, 0)
+    t3 = datetime(2026, 9, 1, 14, 0, 0)
+    t4 = datetime(2026, 9, 1, 16, 0, 0)
+    t5 = datetime(2026, 9, 1, 18, 0, 0)
+    sub = "snapshot-interleave-sub"
+
+    reg_id = rental_id = pc_id = contact_id = unit_addr_id = mail_addr_id = owner_id = None
+    with app.app_context():
+        db.session.remove()
+        try:
+            seeded = seed_serializable_host_registration(
+                db.session,
+                account_id=integration_account_id,
+                registration_number="H466SNAP01",
+            )
+            reg_id = seeded["registration_id"]
+            rental_id = seeded["rental_property_id"]
+            owner_id = seeded["user_id"]
+            rental = db.session.get(RentalProperty, rental_id)
+            unit_addr_id = rental.address_id
+            pc = db.session.query(PropertyContact).filter_by(property_id=rental_id).first()
+            pc_id = pc.id
+            contact_id = pc.contact_id
+            mail_addr_id = db.session.get(Contact, contact_id).address_id
+            db.session.commit()
+
+            with db_engine.begin() as conn:
+                conn.execute(
+                    text("UPDATE addresses SET street_address = '100 Old Snapshot St' WHERE id = :id"),
+                    {"id": unit_addr_id},
+                )
+                conn.execute(
+                    text("UPDATE registrations SET updated_date = :ts WHERE id = :id"),
+                    {"ts": t1, "id": reg_id},
+                )
+                conn.execute(text("DELETE FROM registrations_history WHERE id = :id"), {"id": reg_id})
+                conn.execute(
+                    text("DELETE FROM rental_properties_history WHERE registration_id = :id"),
+                    {"id": reg_id},
+                )
+            db.session.remove()
+
+            headers = create_header(
+                jwt,
+                roles=[],
+                username="snapshot-interleave-user",
+                sub=sub,
+                idp_userid="snapshot-interleave-idp",
+                additional_claims={"scope": f"{READ_SCOPE} {EXPORT_SCOPE} {PII_SCOPE}"},
+            )
+            test_client = app.test_client()
+
+            # 1) Interleave concurrent commit T2 between _get_effective_updated_dates / _build_eager_loaded_query.
+            orig_get_dates = RegistrationService._get_effective_updated_dates  # pylint: disable=protected-access
+            targeted_state = {"committed": False}
+
+            def interleaved_get_dates(*args, **kwargs):
+                if not targeted_state["committed"]:
+                    targeted_state["committed"] = True
+                    with db_engine.begin() as conn:
+                        conn.execute(
+                            text("UPDATE addresses SET street_address = '200 Concurrent New St' WHERE id = :id"),
+                            {"id": unit_addr_id},
+                        )
+                        conn.execute(
+                            text("UPDATE registrations SET updated_date = :ts WHERE id = :id"),
+                            {"ts": t2, "id": reg_id},
+                        )
+                return orig_get_dates(*args, **kwargs)
+
+            with monkeypatch.context() as mp:
+                mp.setattr(
+                    RegistrationService,
+                    "_get_effective_updated_dates",
+                    staticmethod(interleaved_get_dates),
+                )
+                rv_tgt_1 = test_client.post(
+                    "/registrations:query",
+                    json={"registrationNumbers": ["H466SNAP01"]},
+                    headers=headers,
+                )
+            assert_status(rv_tgt_1, HTTPStatus.OK)
+            assert targeted_state["committed"] is True
+            assert rv_tgt_1.json["items"][0]["unitAddress"]["streetName"] == "100 Old Snapshot St"
+            assert rv_tgt_1.json["items"][0]["updatedDate"] == "2026-09-01T10:00:00Z"
+
+            # Ensure UserService.get_or_create_user_by_jwt wrote cleanly after READ ONLY snapshot ended.
+            assert db.session.query(User).filter_by(sub=sub).first() is not None
+            db.session.remove()
+
+            rv_tgt_2 = test_client.post(
+                "/registrations:query",
+                json={"registrationNumbers": ["H466SNAP01"]},
+                headers=headers,
+            )
+            assert_status(rv_tgt_2, HTTPStatus.OK)
+            assert rv_tgt_2.json["items"][0]["unitAddress"]["streetName"] == "200 Concurrent New St"
+            assert rv_tgt_2.json["items"][0]["updatedDate"] == "2026-09-01T12:00:00Z"
+            db.session.remove()
+
+            # 2) Interleave concurrent commit T3 between CDC max_changed query and ORM eager load.
+            orig_eager = RegistrationService._build_eager_loaded_query  # pylint: disable=protected-access
+            cdc_state = {"committed": False}
+
+            def interleaved_eager(*args, **kwargs):
+                if not cdc_state["committed"]:
+                    cdc_state["committed"] = True
+                    with db_engine.begin() as conn:
+                        conn.execute(
+                            text("UPDATE addresses SET street_address = '300 Concurrent CDC St' WHERE id = :id"),
+                            {"id": unit_addr_id},
+                        )
+                        conn.execute(
+                            text("UPDATE registrations SET updated_date = :ts WHERE id = :id"),
+                            {"ts": t3, "id": reg_id},
+                        )
+                return orig_eager(*args, **kwargs)
+
+            with monkeypatch.context() as mp:
+                mp.setattr(RegistrationService, "_build_eager_loaded_query", staticmethod(interleaved_eager))
+                rv_cdc_1 = test_client.post(
+                    "/registrations:query",
+                    json={"updatedSince": "2026-09-01T11:00:00Z", "limit": 500},
+                    headers=headers,
+                )
+            assert_status(rv_cdc_1, HTTPStatus.OK)
+            assert cdc_state["committed"] is True
+            item_1 = next(i for i in rv_cdc_1.json["items"] if i["registrationNumber"] == "H466SNAP01")
+            assert item_1["unitAddress"]["streetName"] == "200 Concurrent New St"
+            assert item_1["updatedDate"] == "2026-09-01T12:00:00Z"
+            db.session.remove()
+
+            rv_cdc_2 = test_client.post(
+                "/registrations:query",
+                json={"updatedSince": "2026-09-01T13:00:00Z", "limit": 500},
+                headers=headers,
+            )
+            assert_status(rv_cdc_2, HTTPStatus.OK)
+            item_2 = next(i for i in rv_cdc_2.json["items"] if i["registrationNumber"] == "H466SNAP01")
+            assert item_2["unitAddress"]["streetName"] == "300 Concurrent CDC St"
+            assert item_2["updatedDate"] == "2026-09-01T14:00:00Z"
+            db.session.remove()
+
+            # 3) Active READ COMMITTED transaction on db.session with stale identity-map state must NOT skip snapshot.
+            stale_reg = db.session.get(Registration, reg_id)
+            assert db.session().in_transaction() is True
+            assert stale_reg.rental_property.address.street_address == "300 Concurrent CDC St"
+
+            with db_engine.begin() as conn:
+                conn.execute(
+                    text("UPDATE addresses SET street_address = '400 Active Tx Concurrent St' WHERE id = :id"),
+                    {"id": unit_addr_id},
+                )
+                conn.execute(
+                    text("UPDATE registrations SET updated_date = :ts WHERE id = :id"),
+                    {"ts": t4, "id": reg_id},
+                )
+
+            mid_state = {"committed": False}
+
+            def interleaved_mid_snapshot(*args, **kwargs):
+                if not mid_state["committed"]:
+                    mid_state["committed"] = True
+                    with db_engine.begin() as conn:
+                        conn.execute(
+                            text("UPDATE addresses SET street_address = '500 Mid-Snapshot St' WHERE id = :id"),
+                            {"id": unit_addr_id},
+                        )
+                        conn.execute(
+                            text("UPDATE registrations SET updated_date = :ts WHERE id = :id"),
+                            {"ts": t5, "id": reg_id},
+                        )
+                return orig_eager(*args, **kwargs)
+
+            with monkeypatch.context() as mp:
+                mp.setattr(
+                    RegistrationService,
+                    "_build_eager_loaded_query",
+                    staticmethod(interleaved_mid_snapshot),
+                )
+                res_active_tx = RegistrationService.execute_query(
+                    {"registrationNumbers": ["H466SNAP01"]},
+                    can_export=True,
+                    can_read_pii=True,
+                )
+
+            assert mid_state["committed"] is True
+            assert res_active_tx["items"][0]["unitAddress"]["streetName"] == "400 Active Tx Concurrent St"
+            assert res_active_tx["items"][0]["updatedDate"] == "2026-09-01T16:00:00Z"
+            assert stale_reg.rental_property.address.street_address == "300 Concurrent CDC St"
+            db.session.remove()
+
+            snap_cm = RegistrationService._repeatable_read_snapshot  # pylint: disable=protected-access
+
+            # 4) Pre-bound READ COMMITTED Connection transaction must fail loudly without flushing dirty ORM state.
+            dirty_username = "unflushed-dirty-snap-user"
+            with db_engine.connect() as raw_conn:
+                with raw_conn.begin():
+                    for mode_kwargs in ({}, {"join_transaction_mode": "create_savepoint"}):
+                        raw_sess = Session(bind=raw_conn, **mode_kwargs)
+                        raw_sess.add(User(username=dirty_username))
+                        with monkeypatch.context() as mp:
+                            mp.setattr(db, "session", raw_sess)
+                            with pytest.raises(RuntimeError, match="Cannot establish REPEATABLE READ snapshot"):
+                                with snap_cm():
+                                    pass
+                        assert (
+                            raw_conn.execute(
+                                text("SELECT COUNT(*) FROM users WHERE username = :u"), {"u": dirty_username}
+                            ).scalar()
+                            == 0
+                        )
+                        raw_sess.rollback()
+                        raw_sess.close()
+
+            # 4b) Idle Connection in AUTOCOMMIT mode must stay uncommitted in AUTOCOMMIT after snapshot exits.
+            with db_engine.connect().execution_options(isolation_level="AUTOCOMMIT") as idle_conn:
+                idle_sess = Session(bind=idle_conn)
+                with monkeypatch.context() as mp:
+                    mp.setattr(db, "session", idle_sess)
+                    with snap_cm() as snap_sess:
+                        assert snap_sess.execute(text("SHOW transaction_isolation")).scalar() == "repeatable read"
+                        assert snap_sess.execute(text("SHOW transaction_read_only")).scalar() == "on"
+                idle_sess.close()
+                assert idle_conn.in_transaction() is False
+                assert idle_conn.get_execution_options().get("isolation_level") == "AUTOCOMMIT"
+
+            # 5) Production pg8000 + pool_pre_ping=True reused connection must enter REPEATABLE READ READ ONLY,
+            # recover cleanly on SQL/READ ONLY errors, and reset pool characteristics afterward.
+            ping_engine = create_engine(db_engine.url, pool_pre_ping=True, pool_size=1, max_overflow=0)
+            try:
+                with ping_engine.connect() as warm_conn:
+                    warm_conn.execute(text("SELECT 1"))
+
+                ping_sess = Session(bind=ping_engine)
+                with monkeypatch.context() as mp:
+                    mp.setattr(db, "session", ping_sess)
+                    with snap_cm() as snap_sess:
+                        assert snap_sess.execute(text("SHOW transaction_isolation")).scalar() == "repeatable read"
+                        assert snap_sess.execute(text("SHOW transaction_read_only")).scalar() == "on"
+
+                    with pytest.raises(SQLAlchemyError):
+                        with snap_cm() as snap_sess:
+                            snap_sess.execute(text("UPDATE users SET username = 'nope' WHERE id = -1"))
+
+                    with pytest.raises(SQLAlchemyError):
+                        with snap_cm() as snap_sess:
+                            snap_sess.execute(text("SELECT 1 / 0"))
+
+                    res_ping_1 = RegistrationService.execute_query(
+                        {"registrationNumbers": ["H466SNAP01"]},
+                        can_export=True,
+                        can_read_pii=True,
+                    )
+                    res_ping_2 = RegistrationService.execute_query(
+                        {"registrationNumbers": ["H466SNAP01"]},
+                        can_export=True,
+                        can_read_pii=True,
+                    )
+                ping_sess.close()
+                assert res_ping_1["items"][0]["unitAddress"]["streetName"] == "500 Mid-Snapshot St"
+                assert res_ping_2["items"][0]["unitAddress"]["streetName"] == "500 Mid-Snapshot St"
+
+                with ping_engine.connect() as verify_conn:
+                    assert verify_conn.execute(text("SHOW transaction_isolation")).scalar() == "read committed"
+                    assert verify_conn.execute(text("SHOW transaction_read_only")).scalar() == "off"
+            finally:
+                ping_engine.dispose()
+        finally:
+            db.session.remove()
+            with db_engine.begin() as conn:
+                if pc_id is not None:
+                    conn.execute(text("DELETE FROM property_contacts WHERE id = :id"), {"id": pc_id})
+                if rental_id is not None:
+                    conn.execute(text("DELETE FROM rental_properties WHERE id = :id"), {"id": rental_id})
+                if reg_id is not None:
+                    conn.execute(
+                        text("DELETE FROM rental_properties_history WHERE registration_id = :id"), {"id": reg_id}
+                    )
+                    conn.execute(text("DELETE FROM registrations_history WHERE id = :id"), {"id": reg_id})
+                    conn.execute(text("DELETE FROM registrations WHERE id = :id"), {"id": reg_id})
+                if contact_id is not None:
+                    conn.execute(text("DELETE FROM contacts WHERE id = :id"), {"id": contact_id})
+                for aid in (unit_addr_id, mail_addr_id):
+                    if aid is not None:
+                        conn.execute(text("DELETE FROM addresses WHERE id = :id"), {"id": aid})
+                if owner_id is not None:
+                    conn.execute(text("DELETE FROM users WHERE id = :id"), {"id": owner_id})
+                conn.execute(text("DELETE FROM users WHERE sub = :sub"), {"sub": sub})
+
+
+def test_query_cdc_and_lookup_indexes_exist_in_postgres(session):
+    """All 9 CDC history, mapping FK, registration_number, and user idp_userid indexes exist and are valid."""
+    expected = (
+        "ix_rental_properties_history_reg_id_changed",
+        "ix_platform_registration_history_reg_id_changed",
+        "ix_strata_hotel_registration_history_reg_id_changed",
+        "ix_platforms_history_changed",
+        "ix_strata_hotels_history_changed",
+        "ix_platform_registration_platform_id",
+        "ix_strata_hotel_registration_strata_hotel_id",
+        "ix_registrations_registration_number",
+        "ix_users_idp_userid",
+    )
+    rows = session.execute(
+        text("""
+            SELECT c.relname, i.indisvalid, i.indisunique
+            FROM pg_index i
+            JOIN pg_class c ON c.oid = i.indexrelid
+            WHERE c.relname = ANY(:names)
+            """),
+        {"names": list(expected)},
+    ).fetchall()
+    by_name = {name: (is_valid, is_unique) for name, is_valid, is_unique in rows}
+    assert set(by_name.keys()) == set(expected)
+    for name in expected:
+        is_valid, is_unique = by_name[name]
+        assert is_valid is True, f"Index {name} is not valid"
+        assert is_unique is (name == "ix_registrations_registration_number")
+
+
+def test_query_cdc_excludes_hard_deleted_registrations_without_empty_pages(
+    client, session, auth_header_export_pii, integration_account_id
+):
+    """Hard-deleted registrations with recent history rows never yield empty pages or shrink limit=1 pages."""
+    t_live = datetime(2026, 10, 1, 10, 0, 0)
+    t_ghost_1 = datetime(2026, 10, 1, 9, 0, 0)
+    t_ghost_2 = datetime(2026, 10, 1, 11, 0, 0)
+
+    seed_serializable_host_registration(
+        session,
+        account_id=integration_account_id,
+        registration_number="H466LIVE01",
+    )
+    session.execute(
+        text("UPDATE registrations SET updated_date = :ts WHERE registration_number = 'H466LIVE01'"),
+        {"ts": t_live},
+    )
+    # Seed orphaned history rows matching sql_versioning / raw-SQL hard deletes before and after live watermark.
+    session.execute(
+        text("""
+            INSERT INTO registrations_history
+                (id, version, changed, registration_number, registration_type, status, sbc_account_id, user_id,
+                 start_date, expiry_date, updated_date)
+            SELECT 9988771, 1, :t1, 'H466GONE01', 'HOST', 'ACTIVE', 1, id, :t1, :t1, :t1
+            FROM users LIMIT 1
+            """),
+        {"t1": t_ghost_1},
+    )
+    session.execute(
+        text("""
+            INSERT INTO registrations_history
+                (id, version, changed, registration_number, registration_type, status, sbc_account_id, user_id,
+                 start_date, expiry_date, updated_date)
+            SELECT 9988772, 1, :t2, 'H466GONE02', 'HOST', 'ACTIVE', 1, id, :t2, :t2, :t2
+            FROM users LIMIT 1
+            """),
+        {"t2": t_ghost_2},
+    )
+    session.flush()
+
+    collected = []
+    cursor = None
+    for _ in range(10):
+        body = {"updatedSince": "2026-10-01T08:00:00Z", "limit": 1}
+        if cursor is not None:
+            body["cursor"] = cursor
+        rv = client.post("/registrations:query", json=body, headers=auth_header_export_pii)
+        assert_status(rv, HTTPStatus.OK)
+        if rv.json["nextCursor"] is not None:
+            assert len(rv.json["items"]) == 1, "CDC page with nextCursor must never be short/empty"
+        collected.extend(item["registrationNumber"] for item in rv.json["items"])
+        cursor = rv.json["nextCursor"]
+        if cursor is None:
+            break
+
+    assert "H466LIVE01" in collected
+    assert "H466GONE01" not in collected
+    assert "H466GONE02" not in collected

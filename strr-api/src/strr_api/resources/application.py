@@ -1420,8 +1420,6 @@ def query_applications():
         description: Forbidden without strr.registrations:export capability.
     """
     try:
-        UserService.get_or_create_user_by_jwt(g.jwt_oidc_token_info)
-
         user_context = UserContext()
         if not user_context.can_export_registrations():
             return error_response(
@@ -1449,6 +1447,7 @@ def query_applications():
             )
 
         result = ApplicationService.execute_query(request_json)
+        UserService.get_or_create_user_by_jwt(g.jwt_oidc_token_info)
         return jsonify(result), HTTPStatus.OK
     except ValidationException as val_err:
         logger.warning("Application query validation error: %s", val_err)
