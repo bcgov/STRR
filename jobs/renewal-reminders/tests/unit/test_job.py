@@ -10,7 +10,6 @@ from unittest.mock import patch
 
 from freezegun import freeze_time
 import pytest
-from strr_api.models.application import Application
 from strr_api.models.rental import Registration
 from strr_api.services.events_service import Events
 
@@ -46,16 +45,6 @@ def _registration_query_mock(registrations):
     filter_result.all.return_value = registrations
     query_mock = MagicMock()
     query_mock.filter.return_value = filter_result
-    return query_mock
-
-
-def _application_query_first_mock(first_return):
-    query_mock = MagicMock()
-    order_mock = MagicMock()
-    order_mock.first.return_value = first_return
-    filter_mock = MagicMock()
-    filter_mock.order_by.return_value = order_mock
-    query_mock.filter.return_value = filter_mock
     return query_mock
 
 
@@ -111,136 +100,49 @@ def test_send_forty_days_reminder_no_registrations(job_app, mocker):
 
 
 @pytest.mark.parametrize(
-    ("handler", "registration_type_arg"),
+    ("handler", "registration_type_arg", "days"),
     [
-        (send_fourteen_days_reminder, Registration.RegistrationType.HOST),
-        (send_three_days_reminder, Registration.RegistrationType.PLATFORM),
+        (send_fourteen_days_reminder, Registration.RegistrationType.HOST, 14),
+        (send_three_days_reminder, Registration.RegistrationType.HOST, 3),
+        (send_fourteen_days_reminder, Registration.RegistrationType.PLATFORM, 14),
+        (send_thirty_days_reminder_for_strata_hotels, None, 30),
     ],
 )
+@pytest.mark.parametrize("renewal_under_way", [False, True])
 @freeze_time("2026-06-01 12:00:00+00:00")
-def test_send_reminder_skips_when_renewal_application_not_draft_or_payment_due(
-    job_app, mocker, handler, registration_type_arg
+def test_later_reminder_is_sent_unless_renewal_under_way(
+    job_app, mocker, handler, registration_type_arg, days, renewal_under_way
 ):
-    """When latest renewal application exists and is past draft/payment-due, skip reminder."""
-    reg = MagicMock()
-    reg.id = 55
-
-    renewal_app = MagicMock()
-    renewal_app.status = Application.Status.FULL_REVIEW
-
-    mock_email = mocker.patch(
-        "renewal_reminders.job.EmailService.send_renewal_reminder_for_registration"
-    )
-
-    with job_app.app_context():
-        with patch(
-            "renewal_reminders.job.Registration.query",
-            _registration_query_mock([reg]),
-        ):
-            with patch(
-                "renewal_reminders.job.Application.query",
-                _application_query_first_mock(renewal_app),
-            ):
-                handler(job_app, registration_type_arg)
-
-    mock_email.assert_not_called()
-
-
-@pytest.mark.parametrize(
-    ("handler", "registration_type_arg", "expected_days_suffix"),
-    [
-        (send_fourteen_days_reminder, Registration.RegistrationType.HOST, "14"),
-        (send_three_days_reminder, Registration.RegistrationType.HOST, "3"),
-    ],
-)
-@freeze_time("2026-06-01 12:00:00+00:00")
-def test_send_reminder_sends_when_no_renewal_application(
-    job_app, mocker, handler, registration_type_arg, expected_days_suffix
-):
+    """The 14-, 3- and 30-day reminders go out only when no renewal is under way."""
     reg = MagicMock()
     reg.id = 77
 
+    mock_under_way = mocker.patch(
+        "renewal_reminders.job.has_renewal_in_progress_or_approved",
+        return_value=renewal_under_way,
+    )
     mock_email = mocker.patch(
         "renewal_reminders.job.EmailService.send_renewal_reminder_for_registration"
     )
     mock_events = mocker.patch("renewal_reminders.job.EventsService.save_event")
+    args = (job_app,) if registration_type_arg is None else (job_app, registration_type_arg)
 
     with job_app.app_context():
         with patch(
             "renewal_reminders.job.Registration.query",
             _registration_query_mock([reg]),
         ):
-            with patch(
-                "renewal_reminders.job.Application.query",
-                _application_query_first_mock(None),
-            ):
-                handler(job_app, registration_type_arg)
+            handler(*args)
 
-    expected_key = f"2026:RENEWAL_REMINDER:{expected_days_suffix}"
-    mock_email.assert_called_once_with(registration=reg, interaction=expected_key)
-    mock_events.assert_called_once()
-
-
-@pytest.mark.parametrize(
-    "status",
-    [Application.Status.DRAFT, Application.Status.PAYMENT_DUE],
-)
-@freeze_time("2026-06-01 12:00:00+00:00")
-def test_send_three_days_sends_when_renewal_in_draft_or_payment_due(job_app, mocker, status):
-    reg = MagicMock()
-    reg.id = 89
-
-    renewal_app = MagicMock()
-    renewal_app.status = status
-
-    mock_email = mocker.patch(
-        "renewal_reminders.job.EmailService.send_renewal_reminder_for_registration"
-    )
-    mocker.patch("renewal_reminders.job.EventsService.save_event")
-
-    with job_app.app_context():
-        with patch(
-            "renewal_reminders.job.Registration.query",
-            _registration_query_mock([reg]),
-        ):
-            with patch(
-                "renewal_reminders.job.Application.query",
-                _application_query_first_mock(renewal_app),
-            ):
-                send_three_days_reminder(job_app, Registration.RegistrationType.HOST)
-
-    mock_email.assert_called_once()
-
-
-@pytest.mark.parametrize(
-    "status",
-    [Application.Status.DRAFT, Application.Status.PAYMENT_DUE],
-)
-@freeze_time("2026-06-01 12:00:00+00:00")
-def test_send_fourteen_days_sends_when_renewal_in_draft_or_payment_due(job_app, mocker, status):
-    reg = MagicMock()
-    reg.id = 88
-
-    renewal_app = MagicMock()
-    renewal_app.status = status
-
-    mock_email = mocker.patch(
-        "renewal_reminders.job.EmailService.send_renewal_reminder_for_registration"
-    )
-    mocker.patch("renewal_reminders.job.EventsService.save_event")
-
-    with job_app.app_context():
-        with patch(
-            "renewal_reminders.job.Registration.query",
-            _registration_query_mock([reg]),
-        ):
-            with patch(
-                "renewal_reminders.job.Application.query",
-                _application_query_first_mock(renewal_app),
-            ):
-                send_fourteen_days_reminder(job_app, Registration.RegistrationType.HOST)
-
-    mock_email.assert_called_once()
+    mock_under_way.assert_called_once_with(reg)
+    if renewal_under_way:
+        mock_email.assert_not_called()
+        mock_events.assert_not_called()
+    else:
+        mock_email.assert_called_once_with(
+            registration=reg, interaction=f"2026:RENEWAL_REMINDER:{days}"
+        )
+        mock_events.assert_called_once()
 
 
 @freeze_time("2026-06-01 12:00:00+00:00")
@@ -262,59 +164,6 @@ def test_send_sixty_days_strata_hotel_sends_without_application_query(job_app, m
 
     mock_email.assert_called_once_with(registration=reg, interaction="2026:RENEWAL_REMINDER:60")
     mock_events.assert_called_once()
-
-
-@freeze_time("2026-06-01 12:00:00+00:00")
-def test_send_thirty_days_strata_skips_when_renewal_application_active(job_app, mocker):
-    reg = MagicMock()
-    reg.id = 201
-
-    renewal_app = MagicMock()
-    renewal_app.status = Application.Status.AUTO_APPROVED
-
-    mock_email = mocker.patch(
-        "renewal_reminders.job.EmailService.send_renewal_reminder_for_registration"
-    )
-
-    with job_app.app_context():
-        with patch(
-            "renewal_reminders.job.Registration.query",
-            _registration_query_mock([reg]),
-        ):
-            with patch(
-                "renewal_reminders.job.Application.query",
-                _application_query_first_mock(renewal_app),
-            ):
-                send_thirty_days_reminder_for_strata_hotels(job_app)
-
-    mock_email.assert_not_called()
-
-
-@freeze_time("2026-06-01 12:00:00+00:00")
-def test_send_thirty_days_strata_sends_when_eligible(job_app, mocker):
-    reg = MagicMock()
-    reg.id = 202
-
-    renewal_app = MagicMock()
-    renewal_app.status = Application.Status.PAYMENT_DUE
-
-    mock_email = mocker.patch(
-        "renewal_reminders.job.EmailService.send_renewal_reminder_for_registration"
-    )
-    mocker.patch("renewal_reminders.job.EventsService.save_event")
-
-    with job_app.app_context():
-        with patch(
-            "renewal_reminders.job.Registration.query",
-            _registration_query_mock([reg]),
-        ):
-            with patch(
-                "renewal_reminders.job.Application.query",
-                _application_query_first_mock(renewal_app),
-            ):
-                send_thirty_days_reminder_for_strata_hotels(job_app)
-
-    mock_email.assert_called_once()
 
 
 def test_run_invokes_all_reminder_steps(mocker, mock_flask_app_for_run):

@@ -74,6 +74,18 @@ describe('useStrrPlatformDetails store', () => {
     const [result] = store.validatePlatformDetails(false) as any[]
     expect(result).toHaveProperty('success')
   })
+
+  it('should accept brand website up to 2048 characters and reject > 2048 characters', () => {
+    const prefix = 'https://example.com/'
+    store.platformDetails.listingSize = ListingSize.LESS_THAN_250
+    store.platformDetails.brands[0]!.name = 'AirBnB'
+
+    store.platformDetails.brands[0]!.website = prefix + 'a'.repeat(2048 - prefix.length)
+    expect(store.validatePlatformDetails(true)).toBe(true)
+
+    store.platformDetails.brands[0]!.website = prefix + 'a'.repeat(2049 - prefix.length)
+    expect(store.validatePlatformDetails(true)).toBe(false)
+  })
 })
 
 describe('useStrrPlatformBusiness store', () => {

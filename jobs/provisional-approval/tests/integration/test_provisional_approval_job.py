@@ -7,6 +7,13 @@ import pytest
 from strr_api.models.application import Application
 from strr_api.models.events import Events
 from strr_api.models.rental import Registration
+from strr_test_utils.approval_fixtures import (
+    UPLOADED_AT,
+    host_application_json,
+    host_document,
+    seed_approved_host_registration,
+    stored_document_times,
+)
 
 from provisional_approval.job import (
     get_applications_in_full_review_status,
@@ -104,3 +111,43 @@ def test_process_applications_updates_status(
         status=Application.Status.PROVISIONAL_REVIEW,
         event=Events.EventName.AUTO_APPROVAL_PROVISIONAL,
     )
+
+
+def test_process_applications_renews_registration(session, app, mock_email_publisher):
+    """The real approval renews the registration and keeps each document's upload time."""
+    registration = seed_approved_host_registration(session)
+    previous_expiry = registration.expiry_date
+    application = Application(
+        type="renewal",
+        status=Application.Status.FULL_REVIEW,
+        registration_type=Registration.RegistrationType.HOST,
+        registration_id=registration.id,
+        submitter_id=registration.user_id,
+        payment_account=str(registration.sbc_account_id),
+        application_number=Application.generate_unique_application_number(),
+        application_json=host_application_json(
+            renews_registration_id=registration.id,
+            documents=[host_document("renewal-document")],
+        ),
+    )
+    session.add(application)
+    session.commit()
+
+    process_applications([application])
+
+    assert application.status == Application.Status.PROVISIONAL_REVIEW
+    assert application.registration_id == registration.id
+    assert registration.provisional_extension_applied
+    assert registration.expiry_date > previous_expiry
+    events = {
+        event.event_name
+        for event in Events.query.filter_by(application_id=application.id)
+    }
+    assert events == {
+        Events.EventName.AUTO_APPROVAL_PROVISIONAL,
+        Events.EventName.REGISTRATION_CREATED,
+    }
+    mock_email_publisher.assert_called_once()
+    assert stored_document_times(session, registration.id) == {
+        "renewal-document": UPLOADED_AT
+    }
