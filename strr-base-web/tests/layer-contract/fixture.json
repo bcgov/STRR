@@ -209,6 +209,7 @@
     "vite.optimizeDeps.include": [
       "keycloak-js",
       ".. > @gtm-support/vue-gtm",
+      ".. > uuid",
       ".. > vue-country-flag-next"
     ],
     "runtimeConfig.public.keycloakAuthUrl": "env:NUXT_KEYCLOAK_AUTH_URL",

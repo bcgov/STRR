@@ -27,9 +27,9 @@ export default defineNuxtConfig({
     resolve: {
       dedupe: ['pinia'] // to resolve nuxt-core-connect-account-store
     },
-    optimizeDeps: { // pre-bundle deps used by this layer's plugins, prevents a page reload in dev when first loading an app
+    optimizeDeps: { // pre-bundle deps used by this layer, prevents a page reload in dev when one is first loaded
       // installed in this layer, so they may not resolve from the app: "layer > dep" makes Vite look for them here
-      include: [`${layerPath} > @gtm-support/vue-gtm`, `${layerPath} > vue-country-flag-next`]
+      include: ['@gtm-support/vue-gtm', 'uuid', 'vue-country-flag-next'].map(dep => `${layerPath} > ${dep}`)
     }
   },
 
