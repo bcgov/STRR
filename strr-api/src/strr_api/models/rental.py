@@ -781,11 +781,12 @@ class Registration(Versioned, BaseModel):
         )
 
     @classmethod
-    def _noc_status_condition(cls, noc_statuses: list[str], latest_app=None):
+    def _noc_status_condition(cls, noc_statuses: list[str], latest_app):
         """Build SQL condition for the NOC filter.
 
         A registration matches when the registration itself has one of the NOC statuses, or when its latest filed
         application, such as a renewal awaiting provisional review, has the matching application NOC status.
+        `latest_app` is the latest filed application per registration, which the caller joins to the query.
         """
         # pylint: disable=import-outside-toplevel
         from strr_api.models.application import Application
@@ -797,14 +798,9 @@ class Registration(Versioned, BaseModel):
         matching_application_statuses = [
             application_noc_statuses[status] for status in noc_statuses if status in application_noc_statuses
         ]
-        latest_app_status = (
-            latest_app.c.status
-            if latest_app is not None
-            else cls._latest_application_field_subquery(Application, Application.status)
-        )
         return db.or_(
             Registration.noc_status.in_(noc_statuses),
-            latest_app_status.in_(matching_application_statuses),
+            latest_app.c.status.in_(matching_application_statuses),
         )
 
     @classmethod
