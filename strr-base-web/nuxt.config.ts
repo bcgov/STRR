@@ -1,5 +1,6 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
-import { fileURLToPath } from 'url'
+import { join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { defineNuxtConfig } from 'nuxt/config'
 // import { dirname, join } from 'path'
 
@@ -9,6 +10,11 @@ import { defineNuxtConfig } from 'nuxt/config'
 const isTestOrDev = ['test', 'development'].includes((process.env.NUXT_ENVIRONMENT_HEADER || '').toLowerCase())
 const isGtmIdEmpty = !(process.env.NUXT_GTM_ID?.trim() || '')
 const isGtmEnabled = !(isTestOrDev || isGtmIdEmpty)
+
+// this layer's path from the running app's node_modules, where Vite looks up the parent in a "parent > dep" entry
+// assumes Nuxt runs from the app's folder (as the app scripts do); from elsewhere, Vite can't resolve these entries,
+// warns, and skips pre-bundling them (dev only)
+const layerPath = relative(join(process.cwd(), 'node_modules'), fileURLToPath(new URL('.', import.meta.url)))
 
 export default defineNuxtConfig({
   compatibilityDate: '2026-10-15',
@@ -23,8 +29,9 @@ export default defineNuxtConfig({
     resolve: {
       dedupe: ['pinia'] // to resolve nuxt-core-connect-account-store
     },
-    optimizeDeps: { // pre-bundle deps used by this layer's plugins, prevents a page reload in dev when first loading an app
-      include: ['@gtm-support/vue-gtm', 'vue-country-flag-next']
+    optimizeDeps: { // pre-bundle deps used by this layer, prevents a page reload in dev when one is first loaded
+      // installed in this layer, so they may not resolve from the app: "layer > dep" makes Vite look for them here
+      include: ['@gtm-support/vue-gtm', 'uuid', 'vue-country-flag-next'].map(dep => `${layerPath} > ${dep}`)
     }
   },
 
@@ -46,6 +53,13 @@ export default defineNuxtConfig({
   tailwindcss: {
     viewer: false,
     exposeConfig: false
+  },
+
+  postcss: {
+    plugins: {
+      // added by @nuxtjs/tailwindcss, but Nuxt can't import it from Tailwind 3; not needed, as no plain CSS is nested
+      'tailwindcss/nesting': false
+    }
   },
 
   extends: ['@daxiom/nuxt-core-layer-test'],
