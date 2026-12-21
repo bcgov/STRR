@@ -12,6 +12,8 @@ const isGtmIdEmpty = !(process.env.NUXT_GTM_ID?.trim() || '')
 const isGtmEnabled = !(isTestOrDev || isGtmIdEmpty)
 
 // this layer's path from the running app's node_modules, where Vite looks up the parent in a "parent > dep" entry
+// assumes Nuxt runs from the app's folder (as the app scripts do); from elsewhere, Vite can't resolve these entries,
+// warns, and skips pre-bundling them (dev only)
 const layerPath = relative(join(process.cwd(), 'node_modules'), fileURLToPath(new URL('.', import.meta.url)))
 
 export default defineNuxtConfig({
