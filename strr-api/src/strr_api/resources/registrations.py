@@ -1405,6 +1405,34 @@ def user_search_registrations():
         return exception_response(external_exception)
 
 
+def _parse_query_json_body():
+    """Parse optional JSON object body, treating empty bodies as {} and non-JSON text as 400."""
+    raw_json = request.get_json(silent=True)
+    if raw_json is not None:
+        return raw_json
+    if request.get_data(as_text=True).strip():
+        raise ValidationException("Invalid JSON request payload.")
+    return {}
+
+
+def _authorize_registration_query_mode(request_json, can_read: bool, can_export: bool):
+    """Return a 403 error response if caller lacks the capability for the requested query mode."""
+    if not isinstance(request_json, dict):
+        return None
+    if request_json.get("registrationNumbers") is not None and not can_read:
+        return error_response(
+            http_status=HTTPStatus.FORBIDDEN,
+            message="Targeted registration lookup requires 'strr.registrations:read' capability.",
+        )
+    if not can_export and request_json.get("registrationNumbers") is None:
+        return error_response(
+            http_status=HTTPStatus.FORBIDDEN,
+            message="Full synchronization feed requires 'strr.registrations:export' capability. "
+            "Provide 'registrationNumbers' for targeted lookup.",
+        )
+    return None
+
+
 @bp.route("/:query", methods=("POST", "QUERY"))
 @bp.route("/query", methods=("POST", "QUERY"))
 @cross_origin(origin="*")
@@ -1433,37 +1461,27 @@ def query_registrations():
         description: Full CDC export forbidden without registration.export capability.
     """
     try:
-        UserService.get_or_create_user_by_jwt(g.jwt_oidc_token_info)
+        user_context = UserContext()
+        can_export = user_context.can_export_registrations()
+        can_read_pii = user_context.can_read_registration_pii()
+        can_read = user_context.can_read_registrations()
 
-        request_json = request.get_json(silent=True) or {}
+        if not can_read and not can_export:
+            return error_response(
+                http_status=HTTPStatus.FORBIDDEN,
+                message="Registration query requires 'strr.registrations:read' or 'strr.registrations:export' capability.",
+            )
 
-        # Validate against JSON schema
+        request_json = _parse_query_json_body()
+        if auth_error := _authorize_registration_query_mode(request_json, can_read, can_export):
+            return auth_error
+
         valid, schema_errors = validate(request_json, "registration_query")
         if not valid:
             return error_response(
                 http_status=HTTPStatus.BAD_REQUEST,
                 message="Invalid request payload structure.",
                 errors=schema_errors,
-            )
-
-        user_context = UserContext()
-        can_export = user_context.can_export_registrations()
-        can_read_pii = user_context.can_read_registration_pii()
-        can_read = user_context.can_read_registrations()
-
-        # If targeted lookup requested but caller lacks read permission
-        if "registrationNumbers" in request_json and not can_read:
-            return error_response(
-                http_status=HTTPStatus.FORBIDDEN,
-                message="Targeted registration lookup requires 'strr.registrations:read' capability.",
-            )
-
-        # If not authorized for global export and registrationNumbers not provided, reject broad sync
-        if not can_export and "registrationNumbers" not in request_json:
-            return error_response(
-                http_status=HTTPStatus.FORBIDDEN,
-                message="Full synchronization feed requires 'strr.registrations:export' capability. "
-                "Provide 'registrationNumbers' for targeted lookup.",
             )
 
         response_data = RegistrationService.execute_query(
@@ -1473,6 +1491,8 @@ def query_registrations():
             can_read=can_read,
         )
 
+        UserService.get_or_create_user_by_jwt(g.jwt_oidc_token_info)
+
         return jsonify(response_data), HTTPStatus.OK
 
     except ValidationException as ve:
@@ -1481,6 +1501,13 @@ def query_registrations():
             http_status=HTTPStatus.BAD_REQUEST,
             message=str(ve),
         )
+    except AuthException as auth_err:
+        return exception_response(auth_err)
+    except ExternalServiceException as ext_err:
+        return exception_response(ext_err)
     except Exception as e:
         logger.exception("Unhandled error in registration query: %s", e)
-        return exception_response(e)
+        return error_response(
+            http_status=HTTPStatus.INTERNAL_SERVER_ERROR,
+            message="An internal error occurred while querying registrations.",
+        )

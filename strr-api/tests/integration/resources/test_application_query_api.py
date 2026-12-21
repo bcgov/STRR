@@ -37,11 +37,12 @@
 import base64
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import datetime
 from http import HTTPStatus
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import func, text
+from sqlalchemy.orm import joinedload
 
 from strr_api.enums.enum import ApplicationType, OAuthScope
 from strr_api.models import Application, User
@@ -70,11 +71,9 @@ ROUTE_METHOD_CASES = [
 ]
 
 
-def _utc_as_server_naive(year: int, month: int, day: int, hour: int = 0, minute: int = 0, second: int = 0) -> datetime:
-    """Return a naive server-local datetime corresponding to the given UTC instant."""
-    return ApplicationService._to_server_naive(  # pylint: disable=protected-access
-        datetime(year, month, day, hour, minute, second, tzinfo=timezone.utc)
-    )
+def _utc_naive(year: int, month: int, day: int, hour: int = 0, minute: int = 0, second: int = 0) -> datetime:
+    """Return a naive UTC datetime matching BaseModel.modified/created."""
+    return datetime(year, month, day, hour, minute, second)
 
 
 # ---------------------------------------------------------------------------
@@ -139,6 +138,34 @@ def test_app_query_unauthorized_invalid_payload_returns_403_not_400(client, auth
     )
     assert_status(rv, HTTPStatus.FORBIDDEN)
     assert "strr.registrations:export" in rv.json.get("message", "")
+
+
+def test_app_query_unauthorized_does_not_create_user_row(client, jwt):
+    """Callers rejected with 403 or semantic 400 validation errors must not create rows in users."""
+    unauth_headers = create_header(
+        jwt,
+        roles=[],
+        username="unauth-app-query-user",
+        sub="unauth-app-query-sub",
+        idp_userid="unauth-app-query-idp",
+        additional_claims={"scope": READ_SCOPE},
+    )
+    rv = client.post("/applications:query", json={}, headers=unauth_headers)
+    assert_status(rv, HTTPStatus.FORBIDDEN)
+    assert User.query.filter_by(sub="unauth-app-query-sub").first() is None
+
+    bad_semantic_headers = create_header(
+        jwt,
+        roles=[],
+        username="bad-semantic-app-query-user",
+        sub="bad-semantic-app-query-sub",
+        idp_userid="bad-semantic-app-query-idp",
+        additional_claims={"scope": EXPORT_SCOPE},
+    )
+    for bad_semantic in ({"updatedSince": ""}, {"cursor": "bad.cursor"}):
+        rv_bad = client.post("/applications:query", json=bad_semantic, headers=bad_semantic_headers)
+        assert_status(rv_bad, HTTPStatus.BAD_REQUEST)
+        assert User.query.filter_by(sub="bad-semantic-app-query-sub").first() is None
 
 
 def test_app_query_roles_alone_without_scope_rejected_403(client, jwt):
@@ -434,8 +461,8 @@ def test_app_query_updated_since_filters_records(client, session, auth_header_ex
         application_number="APP-466-NEW-01",
         status=Application.Status.AUTO_APPROVED.value,
     )
-    session.get(Application, old_seed["application_id"]).modified = _utc_as_server_naive(2026, 1, 10, 12, 0, 0)
-    session.get(Application, new_seed["application_id"]).modified = _utc_as_server_naive(2026, 8, 10, 12, 0, 0)
+    session.get(Application, old_seed["application_id"]).modified = _utc_naive(2026, 1, 10, 12, 0, 0)
+    session.get(Application, new_seed["application_id"]).modified = _utc_naive(2026, 8, 10, 12, 0, 0)
     session.commit()
 
     rv = client.post(
@@ -451,7 +478,7 @@ def test_app_query_updated_since_filters_records(client, session, auth_header_ex
 
 
 def test_app_query_updated_since_handles_non_utc_offset(client, session, auth_header_export, integration_account_id):
-    """Timezone-offset updatedSince timestamps normalize accurately to server-local naive time."""
+    """Timezone-offset updatedSince timestamps normalize accurately to naive UTC."""
     submitter = _seed_submitter(session, username="app-tz-submitter")
     reg = seed_serializable_host_registration(
         session,
@@ -474,8 +501,8 @@ def test_app_query_updated_since_handles_non_utc_offset(client, session, auth_he
         application_number="APP-466-TZ-02",
         status=Application.Status.AUTO_APPROVED.value,
     )
-    session.get(Application, earlier["application_id"]).modified = _utc_as_server_naive(2026, 8, 10, 12, 0, 0)
-    session.get(Application, later["application_id"]).modified = _utc_as_server_naive(2026, 8, 10, 12, 0, 5)
+    session.get(Application, earlier["application_id"]).modified = _utc_naive(2026, 8, 10, 12, 0, 0)
+    session.get(Application, later["application_id"]).modified = _utc_naive(2026, 8, 10, 12, 0, 5)
     session.commit()
 
     # 2026-08-10T05:00:01-07:00 == 2026-08-10T12:00:01Z (between TZ-01 and TZ-02)
@@ -489,6 +516,28 @@ def test_app_query_updated_since_handles_non_utc_offset(client, session, auth_he
     assert "APP-466-TZ-01" not in by_num
     assert "APP-466-TZ-02" in by_num
     assert by_num["APP-466-TZ-02"]["updatedDate"] == "2026-08-10T12:00:05Z"
+
+    # Cross-offset cursor parity: page 1 with -07:00 resumes cleanly with equivalent Z updatedSince.
+    rv1 = client.post(
+        "/applications:query",
+        json={"updatedSince": "2026-08-10T05:00:00-07:00", "limit": 1},
+        headers=auth_header_export,
+    )
+    assert_status(rv1, HTTPStatus.OK)
+    assert rv1.json["nextCursor"] is not None
+    rv2 = client.post(
+        "/applications:query",
+        json={"updatedSince": "2026-08-10T12:00:00Z", "limit": 1, "cursor": rv1.json["nextCursor"]},
+        headers=auth_header_export,
+    )
+    assert_status(rv2, HTTPStatus.OK)
+    assert rv2.json["items"][0]["applicationNumber"] == "APP-466-TZ-02"
+
+    # Naive DB timestamp during Pacific DST fall-back (01:30 on 2026-11-01) formats unambiguously as UTC.
+    assert (
+        ApplicationService._to_iso_z(datetime(2026, 11, 1, 1, 30, 0))  # pylint: disable=protected-access
+        == "2026-11-01T01:30:00Z"
+    )
 
 
 def test_app_query_null_modified_pagination_and_null_both_skipped(
@@ -529,11 +578,11 @@ def test_app_query_null_modified_pagination_and_null_both_skipped(
 
     session.execute(
         text("UPDATE application SET modified = NULL, created = :ts WHERE id = :id"),
-        {"ts": _utc_as_server_naive(2026, 9, 10, 8, 0, 0), "id": null_mod["application_id"]},
+        {"ts": _utc_naive(2026, 9, 10, 8, 0, 0), "id": null_mod["application_id"]},
     )
     session.execute(
         text("UPDATE application SET modified = :ts WHERE id = :id"),
-        {"ts": _utc_as_server_naive(2026, 9, 10, 9, 0, 0), "id": later["application_id"]},
+        {"ts": _utc_naive(2026, 9, 10, 9, 0, 0), "id": later["application_id"]},
     )
     session.execute(
         text("UPDATE application SET modified = NULL, created = NULL WHERE id = :id"),
@@ -589,6 +638,29 @@ def test_app_query_keyset_indexes_exist_in_postgres(session):
         assert "DRAFT" in idx_def
     assert "registration_id IS NOT NULL" in by_name["ix_application_query_linked_modified_id"][1]
 
+    # Verify real query shape (func.coalesce + joinedload) pushes ROW(...) > (...) into the partial keyset index.
+    sort_ts = func.coalesce(Application.modified, Application.created)
+    with session.begin_nested():
+        session.execute(text("SET LOCAL enable_seqscan = off"))
+        cursor_query = ApplicationService._apply_query_cursor(  # pylint: disable=protected-access
+            Application.query.options(joinedload(Application.registration)).filter(
+                Application.status != Application.Status.DRAFT.value,
+                sort_ts.isnot(None),
+                Application.registration_id.isnot(None),
+                sort_ts >= datetime(2026, 1, 1),
+            ),
+            sort_ts,
+            {"modified": "2026-06-01T00:00:00Z", "applicationId": 42},
+        ).order_by(sort_ts.asc(), Application.id.asc())
+        compiled = cursor_query.limit(51).statement.compile(
+            dialect=session.bind.dialect,
+            compile_kwargs={"literal_binds": True},
+        )
+        plan_lines = [r[0] for r in session.execute(text(f"EXPLAIN (COSTS OFF) {compiled}")).fetchall()]
+    plan_text = "\n".join(plan_lines)
+    assert "ix_application_query_linked_modified_id" in plan_text
+    assert "ROW(COALESCE(modified, created), id) >" in plan_text
+
 
 def test_app_query_keyset_pagination_tiebreaker_and_exhaustion(
     client, session, auth_header_export, integration_account_id
@@ -600,8 +672,8 @@ def test_app_query_keyset_pagination_tiebreaker_and_exhaustion(
         account_id=integration_account_id,
         registration_number="H466400001",
     )
-    tie_ts = _utc_as_server_naive(2026, 9, 1, 8, 0, 0)
-    later_ts = _utc_as_server_naive(2026, 9, 1, 9, 0, 0)
+    tie_ts = _utc_naive(2026, 9, 1, 8, 0, 0)
+    later_ts = _utc_naive(2026, 9, 1, 9, 0, 0)
 
     expected_order = ["APP-466-PAGE-1", "APP-466-PAGE-2", "APP-466-PAGE-3"]
     for idx, app_num in enumerate(expected_order):

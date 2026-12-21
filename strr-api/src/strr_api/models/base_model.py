@@ -52,6 +52,14 @@ convention = {
 }
 
 
+def utcnow_naive() -> datetime.datetime:
+    """Return current UTC time as a naive datetime matching PostgreSQL TIMESTAMP WITHOUT TIME ZONE.
+
+    Persisted created/modified columns store naive UTC unconditionally under the STRR TZ=UTC runtime invariant.
+    """
+    return datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+
+
 class SimpleBaseModel(db.Model):
     """Base class that defines all the common methods."""
 
@@ -125,8 +133,8 @@ class BaseModel(SimpleBaseModel):
         """Return relationship for modified by."""
         return relationship("User", foreign_keys=[cls.modified_by_id], post_update=True, uselist=False)
 
-    created = Column(DateTime, default=datetime.datetime.now)
-    modified = Column(DateTime, default=datetime.datetime.now, onupdate=datetime.datetime.now)
+    created = Column(DateTime, default=utcnow_naive)
+    modified = Column(DateTime, default=utcnow_naive, onupdate=utcnow_naive)
 
     @staticmethod
     def _get_current_user():

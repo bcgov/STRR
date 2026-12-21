@@ -35,8 +35,9 @@
 
 # pylint: disable=redefined-outer-name,protected-access
 
+import base64
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -52,6 +53,7 @@ from strr_api.models import (
     RentalProperty,
     User,
 )
+from strr_api.responses.RegistrationSerializer import RegistrationSerializer
 from strr_api.services import RegistrationService
 
 
@@ -520,8 +522,10 @@ def test_registration_query_cdc_subquery_pushes_down_min_changed(app):
         filtered = str(RegistrationService._build_cdc_changes_subquery(min_changed=min_changed).element.compile())
 
         assert unfiltered.count(">= :") == 0
+        assert "platforms_history" in filtered
+        assert "strata_hotels_history" in filtered
         branches = filtered.count("UNION ALL") + 1
-        assert branches >= 2
+        assert branches == 7
         assert filtered.count(">= :") == branches
 
 
@@ -534,3 +538,94 @@ def test_registration_query_execute_query_cdc_updated_since(app, session, host_r
 
         future = RegistrationService.execute_query({"updatedSince": "2999-01-01T00:00:00Z"}, can_export=True)
         assert future["items"] == []
+
+
+def test_parse_timestamp_utc_normalization_and_validation(app):
+    """Equivalent instants normalize to identical UTC datetimes and scopeHashes; partial dates reject."""
+    with app.app_context():
+        dt_z = RegistrationService.parse_timestamp("2026-09-01T12:00:00Z")
+        dt_offset = RegistrationService.parse_timestamp("2026-09-01T05:00:00-07:00")
+        assert dt_z == dt_offset == datetime(2026, 9, 1, 12, 0, 0, tzinfo=timezone.utc)
+        assert RegistrationService.compute_scope_hash(dt_z, None) == RegistrationService.compute_scope_hash(
+            dt_offset, None
+        )
+
+        # Nanoseconds floor cleanly to microsecond precision without error.
+        dt_nano = RegistrationService.parse_timestamp("2026-09-01T12:00:00.123456789Z")
+        assert dt_nano == datetime(2026, 9, 1, 12, 0, 0, 123456, tzinfo=timezone.utc)
+
+        for bad_ts in ("", "   ", "2026", "2026-09", 12345):
+            with pytest.raises(ValidationException, match="Invalid timestamp format"):
+                RegistrationService.parse_timestamp(bad_ts)
+
+
+def test_registration_query_rejects_bool_limit_empty_strings_and_bad_cursor(app):
+    """Service rejects boolean limits, empty updatedSince/cursor strings, and invalid CDC cursor positions."""
+    with app.app_context():
+        with pytest.raises(ValidationException, match="Page limit must be an integer"):
+            RegistrationService.execute_query({"limit": True}, can_export=True)
+        with pytest.raises(ValidationException, match="Invalid timestamp format"):
+            RegistrationService.execute_query({"updatedSince": ""}, can_export=True)
+        with pytest.raises(ValidationException, match="Invalid cursor"):
+            RegistrationService.execute_query({"cursor": ""}, can_export=True)
+
+        scope_hash = RegistrationService.compute_scope_hash(None, None)
+        bad_cursor_missing_id = RegistrationService.generate_cursor({"changed": "2026-01-01T00:00:00Z"}, scope_hash)
+        bad_cursor = RegistrationService.generate_cursor(
+            {"changed": "2026-01-01T00:00:00Z", "registrationId": True}, scope_hash
+        )
+        for cursor in (bad_cursor_missing_id, bad_cursor):
+            with pytest.raises(ValidationException, match="Invalid cursor position payload"):
+                RegistrationService.execute_query({"cursor": cursor}, can_export=True)
+
+        # Missing or empty expiresAt must not bypass cursor TTL validation.
+        for bad_exp in (None, ""):
+            raw_payload = json.dumps(
+                (
+                    {
+                        "version": 1,
+                        "position": {"changed": "2026-01-01T00:00:00Z", "registrationId": 1},
+                        "scopeHash": scope_hash,
+                    }
+                    if bad_exp is None
+                    else {
+                        "version": 1,
+                        "position": {"changed": "2026-01-01T00:00:00Z", "registrationId": 1},
+                        "scopeHash": scope_hash,
+                        "expiresAt": bad_exp,
+                    }
+                ),
+                separators=(",", ":"),
+                sort_keys=True,
+            ).encode("utf-8")
+            b64_p = base64.urlsafe_b64encode(raw_payload).decode("ascii").rstrip("=")
+            no_exp_cursor = (
+                f"{b64_p}.{RegistrationService._sign_cursor_payload(b64_p)}"  # pylint: disable=protected-access
+            )
+            with pytest.raises(ValidationException, match="Invalid cursor expiry timestamp"):
+                RegistrationService.decode_and_validate_cursor(no_exp_cursor, scope_hash)
+
+        # Targeted lookup cursor offset must be a non-bool non-negative integer, and scopeHash preserves order.
+        nums_a = ["BC26010101", "BC26010102"]
+        nums_b = ["BC26010102", "BC26010101"]
+        hash_a = RegistrationService.compute_scope_hash(None, nums_a)
+        hash_b = RegistrationService.compute_scope_hash(None, nums_b)
+        assert hash_a != hash_b
+        assert hash_a == RegistrationService.compute_scope_hash(None, ["  BC26010101 ", "BC26010102"])
+
+        for bad_offset in ("bad", -1, True, None):
+            pos = {"offset": bad_offset} if bad_offset is not None else {}
+            bad_tgt_cursor = RegistrationService.generate_cursor(pos, hash_a)
+            with pytest.raises(ValidationException, match="Invalid cursor position payload"):
+                RegistrationService.execute_query(
+                    {"registrationNumbers": nums_a, "cursor": bad_tgt_cursor},
+                    can_read=True,
+                )
+
+
+def test_registration_serializer_to_iso_z_normalizes_offsets():
+    """to_iso_z converts non-UTC offsets to UTC Z and marks naive UTC datetimes with Z."""
+    pdt = timezone(timedelta(hours=-7))
+    assert RegistrationSerializer.to_iso_z(datetime(2026, 9, 1, 5, 0, 0, tzinfo=pdt)) == "2026-09-01T12:00:00Z"
+    assert RegistrationSerializer.to_iso_z(datetime(2026, 9, 1, 12, 0, 0)) == "2026-09-01T12:00:00Z"
+    assert RegistrationSerializer.to_iso_z(None) is None

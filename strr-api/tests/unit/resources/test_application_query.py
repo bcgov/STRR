@@ -49,11 +49,9 @@ READ_SCOPE = OAuthScope.REGISTRATIONS_READ.value
 EXPORT_SCOPE = OAuthScope.REGISTRATIONS_EXPORT.value
 
 
-def _utc_as_server_naive(year: int, month: int, day: int, hour: int = 0, minute: int = 0, second: int = 0) -> datetime:
-    """Return a naive server-local datetime corresponding to the given UTC instant."""
-    return ApplicationService._to_server_naive(  # pylint: disable=protected-access
-        datetime(year, month, day, hour, minute, second, tzinfo=timezone.utc)
-    )
+def _utc_naive(year: int, month: int, day: int, hour: int = 0, minute: int = 0, second: int = 0) -> datetime:
+    """Return a naive UTC datetime matching BaseModel.modified/created."""
+    return datetime(year, month, day, hour, minute, second)
 
 
 @pytest.fixture
@@ -90,7 +88,7 @@ def app_query_seed(session):
         registration_id=reg.id,
         registration_type=Registration.RegistrationType.HOST,
         application_date=datetime(2026, 1, 10, 10, 0, 0, tzinfo=timezone.utc),
-        modified=_utc_as_server_naive(2026, 9, 1, 10, 0, 0),
+        modified=_utc_naive(2026, 9, 1, 10, 0, 0),
         application_json={
             "registration": {
                 "unitDetails": {
@@ -114,7 +112,7 @@ def app_query_seed(session):
         registration_id=reg.id,
         registration_type=Registration.RegistrationType.HOST,
         application_date=datetime(2026, 9, 5, 12, 0, 0, tzinfo=timezone.utc),
-        modified=_utc_as_server_naive(2026, 9, 5, 12, 0, 0),
+        modified=_utc_naive(2026, 9, 5, 12, 0, 0),
         application_json={
             "registration": {
                 "unitDetails": {
@@ -132,7 +130,7 @@ def app_query_seed(session):
         registration_id=None,
         registration_type=Registration.RegistrationType.HOST,
         application_date=datetime(2026, 9, 6, 14, 0, 0, tzinfo=timezone.utc),
-        modified=_utc_as_server_naive(2026, 9, 6, 14, 0, 0),
+        modified=_utc_naive(2026, 9, 6, 14, 0, 0),
         application_json={
             "registration": {
                 "unitDetails": {
@@ -149,7 +147,7 @@ def app_query_seed(session):
         registration_id=None,
         registration_type=Registration.RegistrationType.HOST,
         application_date=datetime(2026, 9, 6, 15, 0, 0, tzinfo=timezone.utc),
-        modified=_utc_as_server_naive(2026, 9, 6, 15, 0, 0),
+        modified=_utc_naive(2026, 9, 6, 15, 0, 0),
         application_json={"registration": {"unitDetails": {"propertyType": "CONDO_OR_APT"}}},
         submitter_id=user.id,
     )
@@ -160,7 +158,7 @@ def app_query_seed(session):
         registration_id=reg.id,
         registration_type=Registration.RegistrationType.HOST,
         application_date=datetime(2026, 9, 6, 16, 0, 0, tzinfo=timezone.utc),
-        modified=_utc_as_server_naive(2026, 9, 6, 16, 0, 0),
+        modified=_utc_naive(2026, 9, 6, 16, 0, 0),
         application_json={"registration": {"unitDetails": {"propertyType": "CONDO_OR_APT"}}},
         submitter_id=user.id,
     )
@@ -255,7 +253,7 @@ def test_application_query_unit_details_non_dict_or_missing_returns_none(client,
         registration_id=app_query_seed.id,
         registration_type=Registration.RegistrationType.PLATFORM,
         application_date=datetime(2026, 9, 7, 10, 0, 0, tzinfo=timezone.utc),
-        modified=_utc_as_server_naive(2026, 9, 7, 10, 0, 0),
+        modified=_utc_naive(2026, 9, 7, 10, 0, 0),
         application_json={"registration": {"registrationType": "PLATFORM"}},
         submitter_id=user.id,
     )
@@ -266,7 +264,7 @@ def test_application_query_unit_details_non_dict_or_missing_returns_none(client,
         registration_id=app_query_seed.id,
         registration_type=Registration.RegistrationType.HOST,
         application_date=datetime(2026, 9, 7, 11, 0, 0, tzinfo=timezone.utc),
-        modified=_utc_as_server_naive(2026, 9, 7, 11, 0, 0),
+        modified=_utc_naive(2026, 9, 7, 11, 0, 0),
         application_json={"registration": {"unitDetails": "unexpected-string"}},
         submitter_id=user.id,
     )
@@ -396,11 +394,11 @@ def test_application_query_null_modified_falls_back_to_created_and_paginates(cli
     # Bypass ORM onupdate to reproduce real legacy DB rows with NULL modified / created.
     db.session.execute(
         text("UPDATE application SET modified = NULL, created = :ts WHERE id = :id"),
-        {"ts": _utc_as_server_naive(2026, 9, 10, 8, 0, 0), "id": app_null_mod.id},
+        {"ts": _utc_naive(2026, 9, 10, 8, 0, 0), "id": app_null_mod.id},
     )
     db.session.execute(
         text("UPDATE application SET modified = :ts WHERE id = :id"),
-        {"ts": _utc_as_server_naive(2026, 9, 10, 9, 0, 0), "id": app_after.id},
+        {"ts": _utc_naive(2026, 9, 10, 9, 0, 0), "id": app_after.id},
     )
     db.session.execute(
         text("UPDATE application SET modified = NULL, created = NULL WHERE id = :id"),

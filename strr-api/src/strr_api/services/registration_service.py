@@ -47,6 +47,7 @@ import logging
 import random
 import re
 import traceback
+from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, time, timedelta, timezone
 from time import perf_counter
@@ -55,8 +56,9 @@ from typing import Any, Optional
 from dateutil import parser
 from dateutil.relativedelta import relativedelta
 from flask import current_app, render_template
-from sqlalchemy import and_, func, or_, select, union_all
-from sqlalchemy.orm import selectinload
+from sqlalchemy import and_, func, or_, select, text, union_all
+from sqlalchemy.engine import Connection
+from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.orm.attributes import flag_modified
 from weasyprint import HTML
 
@@ -93,6 +95,7 @@ from strr_api.models import (
     User,
     db,
 )
+from strr_api.models.base_model import utcnow_naive
 from strr_api.models.dataclass import RegistrationSearch
 from strr_api.requests import RegistrationRequest
 from strr_api.responses import RegistrationSerializer
@@ -126,6 +129,7 @@ DEFAULT_PAGE_LIMIT = 100
 MAX_PAGE_LIMIT = 500
 CURSOR_VERSION = 1
 CURSOR_TTL_DAYS = 7
+INVALID_CURSOR_POSITION_MSG = "Invalid cursor position payload."
 
 
 class RegistrationService:
@@ -965,7 +969,6 @@ class RegistrationService:
 
         if update_applied:
             jurisdiction_update_warning = None
-            address_obj.save()
             if not jurisdiction_provided:
                 try:
                     RegistrationService._update_jurisdiction_for_address(registration)
@@ -977,6 +980,9 @@ class RegistrationService:
                         exception.message,
                     )
             RegistrationService._sync_unit_address_to_registration_json(registration)
+            registration.updated_date = utcnow_naive()
+            db.session.add(address_obj)
+            db.session.add(registration.rental_property)
             registration.save()
             event_details = previous_address_details
             if jurisdiction_update_warning:
@@ -1121,7 +1127,7 @@ class RegistrationService:
             return registration
 
         registration.registration_json = registration_json
-        registration.updated_date = datetime.now()
+        registration.updated_date = utcnow_naive()
         flag_modified(registration, "registration_json")
         registration.save()
 
@@ -1364,12 +1370,12 @@ class RegistrationService:
         cursor_raw = payload.get("cursor")
         limit = payload.get("limit") if payload.get("limit") is not None else DEFAULT_PAGE_LIMIT
 
-        if not isinstance(limit, int) or limit < 1 or limit > MAX_PAGE_LIMIT:
+        if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1 or limit > MAX_PAGE_LIMIT:
             raise ValidationException(f"Page limit must be an integer between 1 and {MAX_PAGE_LIMIT}.")
 
-        updated_since = cls._parse_timestamp(updated_since_raw) if updated_since_raw else None
+        updated_since = cls.parse_timestamp(updated_since_raw) if updated_since_raw is not None else None
         scope_hash = cls.compute_scope_hash(updated_since, registration_numbers)
-        cursor_position = cls.decode_and_validate_cursor(cursor_raw, scope_hash) if cursor_raw else None
+        cursor_position = cls.decode_and_validate_cursor(cursor_raw, scope_hash) if cursor_raw is not None else None
 
         if registration_numbers is not None:
             if not can_read:
@@ -1419,6 +1425,94 @@ class RegistrationService:
 
         return valid_nums, errors
 
+    @staticmethod
+    def _ensure_active_connection_repeatable_read(sess, bind: Connection) -> None:
+        """Assert an active Connection transaction is already repeatable-read before flushing pending ORM state."""
+        iso_level = bind.execute(text("SHOW transaction_isolation")).scalar()
+        if not isinstance(iso_level, str) or iso_level.lower() not in {"repeatable read", "serializable"}:
+            raise RuntimeError(
+                f"Cannot establish REPEATABLE READ snapshot on active {iso_level!r} Connection transaction."
+            )
+        if sess.in_transaction() and (sess.new or sess.dirty or sess.deleted):
+            sess.flush()
+
+    @classmethod
+    @contextmanager
+    def _repeatable_read_snapshot(cls):
+        """Yield a Session running under a PostgreSQL REPEATABLE READ READ ONLY snapshot."""
+        sess = db.session() if callable(db.session) else db.session
+        bind = sess.get_bind()
+        if bind is None or bind.dialect.name != "postgresql":
+            yield sess
+            return
+
+        if isinstance(bind, Connection) and bind.in_transaction():
+            cls._ensure_active_connection_repeatable_read(sess, bind)
+            with Session(bind=bind, join_transaction_mode="create_savepoint") as snapshot_sess:
+                yield snapshot_sess
+            return
+
+        # Always check out a fresh pooled connection from the Engine so idle caller Connections
+        # (e.g. AUTOCOMMIT or psycopg2 connections) are never mutated in-place and pool_pre_ping=True stays safe.
+        engine = bind.engine if isinstance(bind, Connection) else bind
+        snapshot_opts = {"isolation_level": "REPEATABLE READ", "postgresql_readonly": True}
+        with (
+            engine.connect() as raw_conn,
+            Session(bind=raw_conn.execution_options(**snapshot_opts)) as snapshot_sess,
+        ):
+            try:
+                yield snapshot_sess
+            finally:
+                snapshot_sess.rollback()
+
+    @staticmethod
+    def _parse_targeted_offset(cursor: Optional[dict[str, Any]]) -> int:
+        """Validate and extract non-negative integer page offset from targeted lookup cursor."""
+        if cursor is None:
+            return 0
+        offset = cursor.get("offset")
+        if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
+            raise ValidationException(INVALID_CURSOR_POSITION_MSG)
+        return offset
+
+    @classmethod
+    def _fetch_targeted_page(
+        cls,
+        page_nums: list[str],
+        include_pii: bool,
+        errors: list[dict[str, str]],
+    ) -> list[dict[str, Any]]:
+        """Load registrations, effective watermarks, and NOT_FOUND errors under one repeatable-read snapshot."""
+        items: list[dict[str, Any]] = []
+        with cls._repeatable_read_snapshot() as snap_sess:
+            reg_rows = snap_sess.execute(
+                select(Registration.id, Registration.registration_number).where(
+                    Registration.registration_number.in_(page_nums)
+                )
+            ).all()
+            reg_ids = [r[0] for r in reg_rows]
+            effective_dates = cls._get_effective_updated_dates(reg_ids, session=snap_sess)
+            regs = (
+                cls._build_eager_loaded_query(session=snap_sess).filter(Registration.id.in_(reg_ids)).all()
+                if reg_ids
+                else []
+            )
+            reg_map = {r.registration_number: r for r in regs}
+
+            for n in page_nums:
+                if n in reg_map:
+                    reg = reg_map[n]
+                    items.append(
+                        RegistrationSerializer.serialize_for_query(
+                            reg,
+                            include_pii=include_pii,
+                            effective_updated_date=effective_dates.get(reg.id),
+                        )
+                    )
+                else:
+                    errors.append({"registrationNumber": n, "code": "NOT_FOUND"})
+        return items
+
     @classmethod
     def _execute_targeted_lookup(
         cls,
@@ -1435,20 +1529,9 @@ class RegistrationService:
             raise ValidationException(f"Maximum allowed registrationNumbers per request is {MAX_PAGE_LIMIT}.")
 
         valid_nums, errors = cls._validate_and_partition_reg_numbers(numbers)
-        offset = cursor.get("offset", 0) if cursor else 0
+        offset = cls._parse_targeted_offset(cursor)
         page_nums = valid_nums[offset : offset + limit]
-
-        reg_map = {}
-        if page_nums:
-            regs = cls._build_eager_loaded_query().filter(Registration.registration_number.in_(page_nums)).all()
-            reg_map = {r.registration_number: r for r in regs}
-
-        items: list[dict[str, Any]] = []
-        for n in page_nums:
-            if n in reg_map:
-                items.append(RegistrationSerializer.serialize_for_query(reg_map[n], include_pii=include_pii))
-            else:
-                errors.append({"registrationNumber": n, "code": "NOT_FOUND"})
+        items = cls._fetch_targeted_page(page_nums, include_pii, errors) if page_nums else []
 
         next_cursor = (
             cls.generate_cursor({"offset": offset + limit}, scope_hash) if offset + limit < len(valid_nums) else None
@@ -1458,13 +1541,35 @@ class RegistrationService:
             res["errors"] = errors
         return res
 
+    @staticmethod
+    def _to_naive_utc(dt: datetime) -> datetime:
+        """Convert an aware datetime to naive UTC matching Registration.updated_date and *_history.changed."""
+        if dt.tzinfo is None:
+            return dt
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+
     @classmethod
-    def _parse_cdc_cursor(cls, cursor_position: Optional[dict[str, Any]]) -> tuple[Optional[datetime], Any]:
-        """Extract (changed_timestamp, registration_id) from a decoded CDC cursor payload."""
+    def _parse_cdc_cursor(cls, cursor_position: Optional[dict[str, Any]]) -> tuple[Optional[datetime], Optional[int]]:
+        """Extract (changed_timestamp_naive_utc, registration_id) from a decoded CDC cursor payload."""
         if not cursor_position:
             return None, None
         c_str = cursor_position.get("changed")
-        return (cls._parse_timestamp(c_str) if c_str else None), cursor_position.get("registrationId")
+        c_reg_id = cursor_position.get("registrationId")
+        if not isinstance(c_str, str) or not c_str or not isinstance(c_reg_id, int) or isinstance(c_reg_id, bool):
+            raise ValidationException(INVALID_CURSOR_POSITION_MSG)
+        return cls._to_naive_utc(cls.parse_timestamp(c_str)), c_reg_id
+
+    @classmethod
+    def _get_effective_updated_dates(cls, reg_ids: list[int], session: Optional[Session] = None) -> dict[int, datetime]:
+        """Return the latest CDC change timestamp per registration ID across registrations and history tables."""
+        if not reg_ids:
+            return {}
+        union_sub = cls._build_cdc_changes_subquery(reg_ids=reg_ids)
+        target_session = session if session is not None else db.session
+        rows = target_session.execute(
+            select(union_sub.c.registration_id, func.max(union_sub.c.changed)).group_by(union_sub.c.registration_id)
+        ).fetchall()
+        return {r[0]: r[1] for r in rows if r[1] is not None}
 
     @classmethod
     def _execute_cdc_query(
@@ -1477,7 +1582,10 @@ class RegistrationService:
     ) -> dict[str, Any]:
         """Execute CDC synchronization query ordered by (changed ASC, registration_id ASC)."""
         cursor_changed, cursor_reg_id = cls._parse_cdc_cursor(cursor_position)
-        min_changed = cursor_changed if (cursor_changed and cursor_reg_id) else updated_since
+        updated_since_naive = cls._to_naive_utc(updated_since) if updated_since is not None else None
+        min_changed = (
+            cursor_changed if (cursor_changed is not None and cursor_reg_id is not None) else updated_since_naive
+        )
         union_sub = cls._build_cdc_changes_subquery(min_changed=min_changed)
         agg_sub = (
             select(union_sub.c.registration_id, func.max(union_sub.c.changed).label("max_changed"))
@@ -1485,51 +1593,87 @@ class RegistrationService:
             .subquery("agg_changes")
         )
 
-        query = select(agg_sub.c.registration_id, agg_sub.c.max_changed)
-        if cursor_changed and cursor_reg_id:
+        query = select(agg_sub.c.registration_id, agg_sub.c.max_changed).join(
+            Registration, Registration.id == agg_sub.c.registration_id
+        )
+        if cursor_changed is not None and cursor_reg_id is not None:
             query = query.filter(
                 or_(
                     agg_sub.c.max_changed > cursor_changed,
                     and_(agg_sub.c.max_changed == cursor_changed, agg_sub.c.registration_id > cursor_reg_id),
                 )
             )
-        elif updated_since:
-            query = query.filter(agg_sub.c.max_changed >= updated_since)
+        elif updated_since_naive is not None:
+            query = query.filter(agg_sub.c.max_changed >= updated_since_naive)
 
-        results = db.session.execute(
-            query.order_by(agg_sub.c.max_changed.asc(), agg_sub.c.registration_id.asc()).limit(limit + 1)
-        ).fetchall()
+        with cls._repeatable_read_snapshot() as snap_sess:
+            results = snap_sess.execute(
+                query.order_by(agg_sub.c.max_changed.asc(), agg_sub.c.registration_id.asc()).limit(limit + 1)
+            ).fetchall()
 
-        has_more = len(results) > limit
-        page = results[:limit]
-        reg_ids = [r[0] for r in page]
+            has_more = len(results) > limit
+            page = results[:limit]
+            reg_ids = [r[0] for r in page]
+            changed_map = {r[0]: r[1] for r in page}
 
-        items = []
-        if reg_ids:
-            models = cls._build_eager_loaded_query().filter(Registration.id.in_(reg_ids)).all()
-            m_map = {m.id: m for m in models}
-            items = [
-                RegistrationSerializer.serialize_for_query(m_map[r_id], include_pii=include_pii)
-                for r_id in reg_ids
-                if r_id in m_map
-            ]
+            items = []
+            if reg_ids:
+                models = cls._build_eager_loaded_query(session=snap_sess).filter(Registration.id.in_(reg_ids)).all()
+                m_map = {m.id: m for m in models}
+                items = [
+                    RegistrationSerializer.serialize_for_query(
+                        m_map[r_id],
+                        include_pii=include_pii,
+                        effective_updated_date=changed_map.get(r_id),
+                    )
+                    for r_id in reg_ids
+                    if r_id in m_map
+                ]
 
-        next_cursor = None
-        if has_more and page:
-            last_id, last_dt = page[-1][0], page[-1][1]
-            iso = last_dt.isoformat() if hasattr(last_dt, "isoformat") else str(last_dt)
-            if not iso.endswith("Z") and "+" not in iso:
-                iso = f"{iso}Z"
-            next_cursor = cls.generate_cursor({"changed": iso, "registrationId": last_id}, scope_hash)
+            next_cursor = None
+            if has_more and page:
+                last_id, last_dt = page[-1][0], page[-1][1]
+                iso = RegistrationSerializer.to_iso_z(last_dt) if isinstance(last_dt, datetime) else str(last_dt)
+                next_cursor = cls.generate_cursor({"changed": iso, "registrationId": last_id}, scope_hash)
 
-        return {"items": items, "nextCursor": next_cursor}
+            return {"items": items, "nextCursor": next_cursor}
+
+    @staticmethod
+    def _build_linked_history_stmt(
+        history_table,
+        mapping_model,
+        fk_col,
+        min_changed_naive: Optional[datetime],
+        reg_ids: Optional[list[int]],
+    ):
+        """Build a CDC subquery branch joining an entity history table via its registration mapping table."""
+        filters = [mapping_model.registration_id.isnot(None), history_table.c.changed.isnot(None)]
+        if reg_ids is not None:
+            filters.append(mapping_model.registration_id.in_(reg_ids))
+        if min_changed_naive is not None:
+            filters.append(history_table.c.changed >= min_changed_naive)
+        return (
+            select(
+                mapping_model.registration_id.label("registration_id"),
+                history_table.c.changed.label("changed"),
+            )
+            .join(history_table, fk_col == history_table.c.id)
+            .filter(*filters)
+        )
 
     @classmethod
-    def _build_cdc_changes_subquery(cls, min_changed: Optional[datetime] = None):
+    def _build_cdc_changes_subquery(
+        cls,
+        min_changed: Optional[datetime] = None,
+        reg_ids: Optional[list[int]] = None,
+    ):
         """Construct unified changes subquery from registrations and historical tables."""
+        min_changed_naive = cls._to_naive_utc(min_changed) if min_changed is not None else None
         reg_stmt = select(Registration.id.label("registration_id"), Registration.updated_date.label("changed"))
-        if min_changed is not None:
-            reg_stmt = reg_stmt.where(Registration.updated_date >= min_changed)
+        if reg_ids is not None:
+            reg_stmt = reg_stmt.where(Registration.id.in_(reg_ids))
+        if min_changed_naive is not None:
+            reg_stmt = reg_stmt.where(Registration.updated_date >= min_changed_naive)
         subqueries = [reg_stmt]
         meta = db.metadata.tables
         history_tables = (
@@ -1543,20 +1687,32 @@ class RegistrationService:
                 t = meta[tbl_name]
                 col = getattr(t.c, col_name)
                 filters = [col.isnot(None), t.c.changed.isnot(None)]
-                if min_changed is not None:
-                    filters.append(t.c.changed >= min_changed)
+                if reg_ids is not None:
+                    filters.append(col.in_(reg_ids))
+                if min_changed_naive is not None:
+                    filters.append(t.c.changed >= min_changed_naive)
                 subqueries.append(select(col.label("registration_id"), t.c.changed.label("changed")).filter(*filters))
+        linked_history_tables = (
+            ("platforms_history", PlatformRegistration, PlatformRegistration.platform_id),
+            ("strata_hotels_history", StrataHotelRegistration, StrataHotelRegistration.strata_hotel_id),
+        )
+        for tbl_name, mapping_model, fk_col in linked_history_tables:
+            if tbl_name in meta:
+                subqueries.append(
+                    cls._build_linked_history_stmt(meta[tbl_name], mapping_model, fk_col, min_changed_naive, reg_ids)
+                )
         return union_all(*subqueries).subquery("changes")
 
     @classmethod
-    def _build_eager_loaded_query(cls):
+    def _build_eager_loaded_query(cls, session: Optional[Session] = None):
         """Build Registration query with optimized eager loading to avoid N+1 queries."""
         rp = selectinload(Registration.rental_property)
         pm = rp.selectinload(RentalProperty.property_manager)
         plat = selectinload(Registration.platform_registration).selectinload(PlatformRegistration.platform)
         sh = selectinload(Registration.strata_hotel_registration).selectinload(StrataHotelRegistration.strata_hotel)
 
-        return Registration.query.options(
+        base_query = session.query(Registration) if session is not None else Registration.query
+        return base_query.options(
             rp.selectinload(RentalProperty.contacts)
             .selectinload(PropertyContact.contact)
             .selectinload(Contact.address),
@@ -1582,7 +1738,7 @@ class RegistrationService:
     ) -> str:
         """Compute 16-character SHA-256 hash of normalized query parameters."""
         ts = updated_since.isoformat() if updated_since else ""
-        nums = ",".join(sorted(registration_numbers)) if registration_numbers else ""
+        nums = ",".join(n.strip() for n in registration_numbers if isinstance(n, str)) if registration_numbers else ""
         return hashlib.sha256(f"ts={ts}|nums={nums}".encode("utf-8")).hexdigest()[:16]
 
     @classmethod
@@ -1618,29 +1774,33 @@ class RegistrationService:
         if data.get("version") != CURSOR_VERSION:
             raise ValidationException(f"Unsupported cursor version: {data.get('version')}.")
 
-        if exp_str := data.get("expiresAt"):
-            try:
-                if datetime.now(timezone.utc) > cls._parse_timestamp(exp_str):
-                    raise ValidationException("Cursor has expired. Please re-run your query.")
-            except ValidationException:
-                raise
-            except Exception as e:
-                raise ValidationException("Invalid cursor expiry timestamp.") from e
+        exp_str = data.get("expiresAt")
+        if not isinstance(exp_str, str) or not exp_str:
+            raise ValidationException("Invalid cursor expiry timestamp.")
+        try:
+            if datetime.now(timezone.utc) > cls._parse_timestamp(exp_str):
+                raise ValidationException("Cursor has expired. Please re-run your query.")
+        except ValidationException:
+            raise
+        except Exception as e:
+            raise ValidationException("Invalid cursor expiry timestamp.") from e
 
         if data.get("scopeHash") != expected_scope_hash:
             raise ValidationException("Cursor filter scope does not match current request parameters.")
 
         pos = data.get("position")
         if not isinstance(pos, dict):
-            raise ValidationException("Invalid cursor position payload.")
+            raise ValidationException(INVALID_CURSOR_POSITION_MSG)
         return pos
 
     @staticmethod
     def parse_timestamp(ts_str: str) -> datetime:
-        """Parse ISO timestamp ensuring UTC timezone."""
+        """Parse ISO-8601 date/date-time string and normalize to aware UTC."""
+        if not isinstance(ts_str, str) or len(ts_str.strip()) < 10:
+            raise ValidationException("Invalid timestamp format: expected ISO-8601 date or date-time.")
         try:
-            dt = parser.isoparse(ts_str)
-            return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
+            dt = parser.isoparse(ts_str.strip())
+            return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
         except Exception as e:
             raise ValidationException(f"Invalid timestamp format: {e}") from e
 

@@ -70,7 +70,7 @@ class Config:  # pylint: disable=too-few-public-methods
     DEBUG = False
     TESTING = False
     CSRF_ENABLED = True
-    SECRET_KEY = "this-really-needs-to-be-changed"
+    SECRET_KEY = os.getenv("SECRET_KEY", "this-really-needs-to-be-changed")
     PROJECT_ROOT = os.path.abspath(os.path.dirname(__file__))
     POD_NAMESPACE = _deployment_env()
 

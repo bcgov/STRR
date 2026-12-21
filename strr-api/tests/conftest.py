@@ -116,7 +116,7 @@ def session(app, db_engine):
     """
     _ = db_engine  # fixture dependency: migrations before app binds engine
     with app.app_context():
-        connection = _db.engine.connect()
+        connection = _db.engine.connect().execution_options(isolation_level="REPEATABLE READ")
         transaction = connection.begin()
 
         orm_session = AppSession(bind=connection, join_transaction_mode="create_savepoint")

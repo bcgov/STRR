@@ -39,7 +39,7 @@ from datetime import datetime, time, timedelta, timezone
 from typing import Any, Optional
 
 from flask import current_app
-from sqlalchemy import and_, func, or_
+from sqlalchemy import func, tuple_
 from sqlalchemy.orm import joinedload
 
 from strr_api.enums.enum import ApplicationType, PaymentStatus, RegistrationStatus
@@ -560,18 +560,26 @@ class ApplicationService:
     )
 
     @staticmethod
-    def _to_server_naive(dt: datetime) -> datetime:
-        """Convert an aware datetime to naive server-local time matching BaseModel.modified/created."""
+    def _to_naive_utc(dt: datetime) -> datetime:
+        """Convert an aware datetime to naive UTC matching BaseModel.modified/created.
+
+        Naive inputs (including persisted Application.created/modified rows) are treated as UTC:
+        all STRR Cloud Run services, jobs, and Cloud SQL databases run with TZ=UTC.
+        """
         if dt.tzinfo is None:
             return dt
-        return dt.astimezone().replace(tzinfo=None)
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
 
     @staticmethod
     def _to_iso_z(dt: Optional[datetime]) -> Optional[str]:
-        """Format a naive server-local or aware datetime as ISO-8601 UTC string with Z suffix."""
+        """Format a naive UTC or aware datetime as ISO-8601 UTC string with Z suffix.
+
+        Naive timestamps are assumed UTC per the deployment TZ=UTC invariant.
+        """
         if not dt:
             return None
-        return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        aware = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+        return aware.isoformat().replace("+00:00", "Z")
 
     @classmethod
     def _project_application_unit_details(cls, raw_unit_details: Any) -> Optional[dict[str, Any]]:
@@ -614,13 +622,8 @@ class ApplicationService:
             or isinstance(c_app_id, bool)
         ):
             raise ValidationException("Invalid cursor position payload.")
-        c_mod = cls._to_server_naive(RegistrationService.parse_timestamp(c_mod_str))
-        return query.filter(
-            or_(
-                sort_ts > c_mod,
-                and_(sort_ts == c_mod, Application.id > c_app_id),
-            )
-        )
+        c_mod = cls._to_naive_utc(RegistrationService.parse_timestamp(c_mod_str))
+        return query.filter(tuple_(sort_ts, Application.id) > (c_mod, c_app_id))
 
     @classmethod
     def execute_query(cls, payload: dict[str, Any]) -> dict[str, Any]:
@@ -652,7 +655,7 @@ class ApplicationService:
             query = query.filter(Application.registration_id.isnot(None))
 
         if updated_since:
-            query = query.filter(sort_ts >= cls._to_server_naive(updated_since))
+            query = query.filter(sort_ts >= cls._to_naive_utc(updated_since))
 
         query = cls._apply_query_cursor(query, sort_ts, cursor_pos)
         rows = query.order_by(sort_ts.asc(), Application.id.asc()).limit(limit + 1).all()
