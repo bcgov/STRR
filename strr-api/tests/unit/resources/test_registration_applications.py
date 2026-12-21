@@ -614,7 +614,7 @@ def test_post_and_delete_registration_documents(session, client, jwt):
 
 
 @patch("strr_api.services.strr_pay.create_invoice", return_value=MOCK_INVOICE_RESPONSE)
-def test_put_application_documents_includes_added_on(session, client, jwt):
+def test_put_application_documents_includes_added_on(mock_invoice, session, client, jwt):
     """PUT /applications/<id>/documents sets addedOn (and uploadDate) on the appended document."""
     with open(CREATE_HOST_REGISTRATION_REQUEST) as f:
         headers = create_header(jwt, [PUBLIC_USER], "Account-Id")
@@ -663,7 +663,7 @@ def test_put_application_documents_includes_added_on(session, client, jwt):
         assert len(matching_events) == 1
         assert matching_events[0].details.startswith("Document uploaded: ")
         assert matching_events[0].details.endswith("document_upload.pdf")
-        assert matching_events[0].user_id == 1
+        assert matching_events[0].user_id == application.submitter_id
         assert doc_uploaded.get("uploadDate") is not None
 
         rv = client.get(f"/applications/{application_number}", headers=headers)
@@ -686,7 +686,7 @@ def test_put_application_documents_rejected_when_registered(mock_invoice, sessio
         application_number = rv.json.get("header").get("applicationNumber")
         app = Application.find_by_application_number(application_number)
         reg = Registration(
-            user_id=1,
+            user_id=app.submitter_id,
             sbc_account_id=ACCOUNT_ID,
             status=RegistrationStatus.ACTIVE,
             registration_number="REG123456",

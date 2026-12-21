@@ -322,20 +322,37 @@ const getRequirementsColumn = (app: HousApplicationResponse) => {
 }
 
 /**
- * Same predicate as the API's reviewRenew filter: no registration-level decider, and any renewal (not only the latest
- * application) still in the provisional review queue with no decider. A newer application, such as a draft renewal,
- * mustn't hide an older renewal that still awaits review.
+ * Same predicate as the API's reviewRenew filter: any renewal (not only the latest application) still in the
+ * provisional review queue with no decider, no registration-level decision made on or after the latest such renewal
+ * was submitted, and no NOC on the registration or its latest application. A newer application, such as a draft
+ * renewal, mustn't hide an older renewal that still awaits review, and a decision made before a renewal was submitted
+ * doesn't count as its review.
  */
 const isReviewRenew = (reg: HousRegistrationResponse): boolean => {
-  if (hasDecider(reg.header?.decider)) {
+  const latestStatus = getLatestRegistrationApplicationStatus(reg)
+  if (
+    reg.nocStatus ||
+    latestStatus === ApplicationStatus.PROVISIONAL_REVIEW_NOC_PENDING ||
+    latestStatus === ApplicationStatus.PROVISIONAL_REVIEW_NOC_EXPIRED
+  ) {
     return false
   }
-  const applications = reg.header?.applications ?? []
-  return applications.some(app =>
+  const pendingRenewals = (reg.header?.applications ?? []).filter(app =>
     app.applicationType === 'renewal' &&
     isProvisionalReviewQueueStatus(app.applicationStatus as ApplicationStatus | undefined) &&
     !hasDecider(app.decider)
   )
+  if (pendingRenewals.length === 0) {
+    return false
+  }
+  const decisionDateTime = reg.header?.decisionDateTime
+  if (!hasDecider(reg.header?.decider) || !decisionDateTime) {
+    return true
+  }
+  const latestSubmitted = Math.max(
+    ...pendingRenewals.map(app => new Date(app.submittedDateTime ?? app.applicationDateTime).getTime())
+  )
+  return new Date(decisionDateTime).getTime() < latestSubmitted
 }
 
 /**
@@ -349,10 +366,19 @@ const getRegistrationSubStatus = (reg: HousRegistrationResponse): string => {
   if (reg.header?.isSetAside) {
     return 'Set-Aside'
   }
-  if (reg.nocStatus === RegistrationNocStatus.NOC_PENDING) {
+  // An NOC on the registration, or on its latest application (such as a renewal awaiting provisional review),
+  // as the API's nocStatus filter matches
+  const latestStatus = getLatestRegistrationApplicationStatus(reg)
+  if (
+    reg.nocStatus === RegistrationNocStatus.NOC_PENDING ||
+    latestStatus === ApplicationStatus.PROVISIONAL_REVIEW_NOC_PENDING
+  ) {
     return 'NOC - Pending'
   }
-  if (reg.nocStatus === RegistrationNocStatus.NOC_EXPIRED) {
+  if (
+    reg.nocStatus === RegistrationNocStatus.NOC_EXPIRED ||
+    latestStatus === ApplicationStatus.PROVISIONAL_REVIEW_NOC_EXPIRED
+  ) {
     return 'NOC - Expired'
   }
   if (reg.status === RegistrationStatus.CANCELLED) {
@@ -365,13 +391,12 @@ const getRegistrationSubStatus = (reg: HousRegistrationResponse): string => {
     return 'Review Renew'
   }
 
-  const latestAppStatus = getLatestRegistrationApplicationStatus(reg)
-  if (isProvisionalReviewQueueStatus(latestAppStatus)) {
+  if (isProvisionalReviewQueueStatus(latestStatus)) {
     return hasExaminerReview(reg) ? 'Approved' : 'Review'
   }
   if (
-    latestAppStatus === ApplicationStatus.AUTO_APPROVED ||
-    latestAppStatus === ApplicationStatus.FULL_REVIEW_APPROVED
+    latestStatus === ApplicationStatus.AUTO_APPROVED ||
+    latestStatus === ApplicationStatus.FULL_REVIEW_APPROVED
   ) {
     return 'Approved'
   }

@@ -159,6 +159,9 @@ class RegistrationSerializer:
         registration_data["header"]["examinerActions"] = cls._get_examiner_actions(registration)
         registration_data["header"]["assignee"] = cls._get_user_info(registration.reviewer_id, registration.reviewer)
         registration_data["header"]["decider"] = cls._get_user_info(registration.decider_id, registration.decider)
+        registration_data["header"]["decisionDateTime"] = (
+            registration.decision_date.isoformat() if registration.decision_date else None
+        )
         cls._populate_applications(registration_data, registration, applications=applications)
 
     @classmethod
@@ -215,6 +218,7 @@ class RegistrationSerializer:
             application_data = {
                 "applicationNumber": application.application_number,
                 "applicationDateTime": application.application_date.isoformat(),
+                "submittedDateTime": (application.payment_completion_date or application.application_date).isoformat(),
                 "applicationType": application.type,
                 "applicationStatus": application.status,
                 "organizationName": organization_name,

@@ -1229,7 +1229,7 @@ def search_registrations():
         items:
           type: string
           enum: [NOC_EXPIRED, NOC_PENDING]
-        description: NOC status filter. Can provide multiple values.
+        description: NOC status filter. Can provide multiple values. Matches the registration's NOC status, or the latest filed application's PROVISIONAL_REVIEW_NOC_PENDING/PROVISIONAL_REVIEW_NOC_EXPIRED status.
       - in: query
         name: isSetAside
         type: boolean
@@ -1241,7 +1241,7 @@ def search_registrations():
       - in: query
         name: reviewRenew
         type: boolean
-        description: When true, only return registrations with no registration-level decider and at least one renewal in PROVISIONALLY_APPROVED/PROVISIONAL_REVIEW with no decider, whatever applications came after it.
+        description: When true, only return registrations with at least one renewal in PROVISIONALLY_APPROVED/PROVISIONAL_REVIEW with no decider, whatever applications came after it, no registration-level decision made on or after the latest such renewal was submitted, and no NOC.
     responses:
       200:
         description:

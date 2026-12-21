@@ -1,6 +1,8 @@
 export interface ApiApplicationEntry {
   applicationNumber: string
   applicationDateTime: string
+  // When the application was filed: paid, or created if it has no payment
+  submittedDateTime?: string
   organizationName?: string
   applicationStatus: ApplicationStatus
   applicationType?: string
@@ -28,6 +30,8 @@ export interface ApiRegistrationHeader {
     username: string
     displayName: string
   }
+  // When the registration-level decider was last set
+  decisionDateTime?: string | null
   isSetAside: boolean | null
   hasEmailDeliveryFailure?: boolean
   has_email_delivery_failure?: boolean
