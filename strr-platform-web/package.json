@@ -2,7 +2,7 @@
   "name": "strr-platform-web",
   "private": true,
   "type": "module",
-  "version": "1.2.17",
+  "version": "1.2.18",
   "engines": {
     "node": ">=24"
   },
@@ -35,7 +35,6 @@
     "@pinia/testing": "^1.0.3",
     "@playwright/test": "^1.49.1",
     "@testing-library/vue": "^8.1.0",
-    "@types/uuid": "^10.0.0",
     "@typescript-eslint/parser": "^8.19.0",
     "@vitest/coverage-v8": "4.1.12",
     "@vue/test-utils": "^2.6.0",
