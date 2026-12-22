@@ -6,19 +6,33 @@ import {
   fillPlatformApplication, paySandboxInvoice, readSandboxCard, verifyTestMerchant
 } from './test-utils/platform-payment'
 
-const apiByPlatformOrigin = new Map([
-  [
-    'https://test.platform.shorttermrental.registry.gov.bc.ca',
-    'https://strr-api-test-166050292631.northamerica-northeast1.run.app'
-  ],
-  ['https://uat.platform.shorttermrental.registry.gov.bc.ca', 'https://strr-api-uat-5g4775umoq-nn.a.run.app']
-])
-const accountPortal = 'https://test.account.bcregistry.gov.bc.ca'
-const payApi = 'https://pay-api-test-129641755850.northamerica-northeast1.run.app'
+const target = process.env.STRR_PAYMENT_ENV ?? (process.argv.includes('--list') ? 'test' : undefined)
+if (target !== 'test' && target !== 'uat') {
+  throw new Error('Set STRR_PAYMENT_ENV to test or uat.')
+}
+
+// UAT uses the TEST payment and login services with its own STRR API.
+const testServices = {
+  accountPortal: 'https://test.account.bcregistry.gov.bc.ca',
+  payApi: 'https://pay-api-test-129641755850.northamerica-northeast1.run.app',
+  keycloak: 'https://test.loginproxy.gov.bc.ca'
+}
+const { baseURL, api, accountPortal, payApi, keycloak } = {
+  test: {
+    ...testServices,
+    baseURL: 'https://test.platform.shorttermrental.registry.gov.bc.ca',
+    api: 'https://strr-api-test-166050292631.northamerica-northeast1.run.app'
+  },
+  uat: {
+    ...testServices,
+    baseURL: 'https://uat.platform.shorttermrental.registry.gov.bc.ca',
+    api: 'https://strr-api-uat-5g4775umoq-nn.a.run.app'
+  }
+}[target]
 const payBc = 'https://paytestp.gov.bc.ca'
 
-async function signIn (page: Page, origin: string, api: string) {
-  await page.goto(origin + '/en-CA/auth/login')
+async function signIn (page: Page) {
+  await page.goto(baseURL + '/en-CA/auth/login')
   const login = page.getByRole('button', { name: 'Continue with BC Services Card', exact: true })
   await expect(login).toBeVisible()
   const config = await page.evaluate(() => {
@@ -26,7 +40,7 @@ async function signIn (page: Page, origin: string, api: string) {
     const { baseUrl, strrApiURL, paymentPortalUrl, keycloakAuthUrl, payApiURL } = nuxt.__NUXT__.config.public
     return [baseUrl, strrApiURL, paymentPortalUrl, keycloakAuthUrl, payApiURL].map(url => new URL(url).origin)
   })
-  expect(config).toEqual([origin, api, accountPortal, 'https://test.loginproxy.gov.bc.ca', payApi])
+  expect(config).toEqual([baseURL, api, accountPortal, keycloak, payApi])
   await login.click()
   await page.getByRole('button', { name: 'Log in with Test with username and password', exact: true }).click()
   const { PLAYWRIGHT_TEST_BCSC_USERNAME: username, PLAYWRIGHT_TEST_BCSC_PASSWORD: password } = process.env
@@ -37,13 +51,13 @@ async function signIn (page: Page, origin: string, api: string) {
     expect(new URL(page.url()).origin).toBe('https://idtest.gov.bc.ca')
     await page.getByLabel('Password', { exact: true }).fill(password)
     await page.getByRole('button', { name: 'Continue', exact: true }).click()
-    await page.waitForURL(url => url.origin === origin && !url.pathname.endsWith('/auth/login'))
+    await page.waitForURL(url => url.origin === baseURL && !url.pathname.endsWith('/auth/login'))
   } catch {
     throw new Error('Could not sign in using the BCSC test identity')
   }
-  await page.goto(origin + '/en-CA/auth/account/choose-existing')
+  await page.goto(baseURL + '/en-CA/auth/account/choose-existing')
   await page.getByRole('button', { name: 'Use this Account, STRR_TEST_29', exact: true }).click()
-  await page.waitForURL(url => url.origin === origin && !url.pathname.includes('/auth/'))
+  await page.waitForURL(url => url.origin === baseURL && !url.pathname.includes('/auth/'))
 }
 
 async function startPayment (page: Page, buttonName: string, dashboard: string) {
@@ -71,7 +85,7 @@ async function cancelPayment (page: Page, invoice: string, dashboard: string) {
   await expect(page.getByRole('button', { name: 'Pay Now', exact: true })).toBeVisible()
 }
 
-async function readApplicationAfterReload (page: Page, api: string, name: string) {
+async function readApplicationAfterReload (page: Page, name: string) {
   const [list] = await Promise.all([
     page.waitForResponse((response) => {
       const url = new URL(response.url())
@@ -89,16 +103,14 @@ async function readApplicationAfterReload (page: Page, api: string, name: string
 }
 
 test('resuming a Platform payment returns to the dashboard with the same paid invoice and a receipt', async ({
-  page, baseURL
+  page
 }) => {
-  const api = baseURL && apiByPlatformOrigin.get(baseURL)
-  if (!baseURL || !api) { throw new Error('Choose the TEST or UAT Platform app') }
   if (Number(process.env.GITHUB_RUN_ATTEMPT || '1') !== 1) { throw new Error('Run a fresh dispatch for a new invoice') }
   const name = 'STRR Platform payment QA ' + (process.env.GITHUB_RUN_ID || randomUUID())
   const dashboard = baseURL + '/en-CA/platform/dashboard'
   const card = readSandboxCard()
   await test.step('Sign in to the sandbox account', async () => {
-    await signIn(page, baseURL, api)
+    await signIn(page)
     const [accountRequest] = await Promise.all([
       page.waitForRequest((request) => {
         const url = new URL(request.url())
@@ -124,7 +136,7 @@ test('resuming a Platform payment returns to the dashboard with the same paid in
     expect(registration.registrationType).toBe('PLATFORM')
     expect(registration.businessDetails.legalName).toBe(name)
     await cancelPayment(page, invoice, dashboard)
-    const application = await readApplicationAfterReload(page, api, name)
+    const application = await readApplicationAfterReload(page, name)
     expect(application.status).toBe('PAYMENT_DUE')
     expect(application.paymentStatus).toBe('CREATED')
     expect(String(application.paymentToken)).toBe(invoice)
@@ -143,10 +155,13 @@ test('resuming a Platform payment returns to the dashboard with the same paid in
     await paySandboxInvoice(page, card)
     await page.waitForURL(url => url.origin + url.pathname === dashboard, { timeout: 90000 })
     await expect(page.getByTestId('h1')).toContainText(name)
-    const paid = await readApplicationAfterReload(page, api, name)
-    expect(paid.applicationNumber).toBe(unpaid.applicationNumber)
-    expect(paid.paymentStatus).toBe('COMPLETED')
-    expect(String(paid.paymentToken)).toBe(invoice)
+    // The dashboard can refresh payment details after the first application list was fetched.
+    await expect.poll(async () => {
+      const paid = await readApplicationAfterReload(page, name)
+      expect(paid.applicationNumber).toBe(unpaid.applicationNumber)
+      expect(String(paid.paymentToken)).toBe(invoice)
+      return paid.paymentStatus
+    }, { timeout: 60_000, intervals: [2000, 5000] }).toBe('COMPLETED')
   })
 
   await test.step('Download the receipt for the same application', async () => {
