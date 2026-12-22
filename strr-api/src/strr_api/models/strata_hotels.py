@@ -23,7 +23,7 @@ class StrataHotel(Versioned, BaseModel):
     business_number = db.Column("business_number", db.String(150), nullable=True)
     attorney_name = db.Column("attorney_name", db.String(250), nullable=True)
     brand_name = db.Column("brand_name", db.String(250), nullable=False)
-    website = db.Column("website", db.String(1000), nullable=False)
+    website = db.Column("website", db.String(2048), nullable=False)
     number_of_units = db.Column("number_of_units", db.Integer, nullable=False)
     category = db.Column(Enum(StrataHotelCategory), nullable=True, index=True)
     unit_listings = db.Column("unit_listings", db.JSON, nullable=True)

@@ -9,12 +9,15 @@ on:
       - ".github/workflows/strr-registration-expiry-job-ci.yaml"
       - "jobs/registration_expiry/**"
       - "tests/python-test-utils/**"
-      - "src/strr_api/models/**"
-      - "src/strr_api/services/**"
-      - "src/strr_api/enums/**"
-      - "src/strr_api/exceptions/**"
-      - "src/strr_api/utils/**"
+      - "strr-api/src/strr_api/models/**"
+      - "strr-api/src/strr_api/services/**"
+      - "strr-api/src/strr_api/enums/**"
+      - "strr-api/src/strr_api/exceptions/**"
+      - "strr-api/src/strr_api/utils/**"
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 defaults:
   run:
@@ -22,10 +25,10 @@ defaults:
     working-directory: ./jobs/registration_expiry
 
 jobs:
-   registration-expiry-job-ci:
+  registration-expiry-job-ci:
     uses: bcgov/bcregistry-sre/.github/workflows/backend-ci.yaml@e174092b408449f6bcb8a4d756c295cd72786faf # main
     with:
-      app_name: " registration-expiry-job-cd"
+      app_name: "registration-expiry-job"
       working_directory: "./jobs/registration_expiry"
       codecov_flag: "regexpiryjob"
       coverage_threshold: "80"

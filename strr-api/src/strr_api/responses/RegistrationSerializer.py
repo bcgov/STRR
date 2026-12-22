@@ -159,6 +159,9 @@ class RegistrationSerializer:
         registration_data["header"]["examinerActions"] = cls._get_examiner_actions(registration)
         registration_data["header"]["assignee"] = cls._get_user_info(registration.reviewer_id, registration.reviewer)
         registration_data["header"]["decider"] = cls._get_user_info(registration.decider_id, registration.decider)
+        registration_data["header"]["decisionDateTime"] = (
+            registration.decision_date.isoformat() if registration.decision_date else None
+        )
         cls._populate_applications(registration_data, registration, applications=applications)
 
     @classmethod
@@ -215,6 +218,7 @@ class RegistrationSerializer:
             application_data = {
                 "applicationNumber": application.application_number,
                 "applicationDateTime": application.application_date.isoformat(),
+                "submittedDateTime": (application.payment_completion_date or application.application_date).isoformat(),
                 "applicationType": application.type,
                 "applicationStatus": application.status,
                 "organizationName": organization_name,
@@ -307,15 +311,7 @@ class RegistrationSerializer:
             str_requirements.get("organizationNm") if str_requirements else None
         )
 
-        registration_data["unitDetails"] = {
-            "propertyType": rental_prop.property_type.name,
-            **cls._base_unit_details(rental_prop, jurisdiction),
-            "ownershipType": cls._enum_val(rental_prop.ownership_type),
-            "rentalUnitSpaceType": cls._enum_val(rental_prop.space_type),
-            "hostResidence": cls._enum_val(rental_prop.host_residence),
-            "isUnitOnPrincipalResidenceProperty": rental_prop.is_unit_on_principal_residence_property,
-            "numberOfRoomsForRent": rental_prop.number_of_rooms_for_rent,
-        }
+        registration_data["unitDetails"] = cls._unit_details_for_host(rental_prop, jurisdiction)
 
         if str_requirements:
             registration_data["strRequirements"] = str_requirements
@@ -370,6 +366,20 @@ class RegistrationSerializer:
         registration_data["propertyManager"]["initiatedByPropertyManager"] = cls._get_initiated_by_property_manager(
             registration
         )
+
+    @classmethod
+    def _unit_details_for_host(cls, rental, jurisdiction: Optional[str]) -> dict[str, Any]:
+        """Serialize complete host unit details shared across detail and query serializers."""
+        prop_type = rental.property_type
+        return {
+            "propertyType": prop_type.name if hasattr(prop_type, "name") else prop_type,
+            **cls._base_unit_details(rental, jurisdiction),
+            "ownershipType": cls._enum_val(rental.ownership_type),
+            "rentalUnitSpaceType": cls._enum_val(rental.space_type),
+            "hostResidence": cls._enum_val(rental.host_residence),
+            "isUnitOnPrincipalResidenceProperty": rental.is_unit_on_principal_residence_property,
+            "numberOfRoomsForRent": rental.number_of_rooms_for_rent,
+        }
 
     @classmethod
     def _base_unit_details(cls, rental, jurisdiction: Optional[str]) -> dict[str, Any]:
@@ -502,10 +512,7 @@ class RegistrationSerializer:
             str_req = None
         app_jurisdiction = str_req.get("organizationNm") if str_req else None
 
-        snapshot["unitDetails"] = {
-            "propertyType": cls._enum_val(rental.property_type),
-            **cls._base_unit_details(rental, rental.jurisdiction or app_jurisdiction),
-        }
+        snapshot["unitDetails"] = cls._unit_details_for_host(rental, rental.jurisdiction or app_jurisdiction)
         snapshot["strRequirements"] = (
             {
                 "organizationNm": str_req.get("organizationNm"),

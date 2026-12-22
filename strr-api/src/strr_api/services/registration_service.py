@@ -840,6 +840,7 @@ class RegistrationService:
         if status == RegistrationStatus.CANCELLED.value:
             registration.cancelled_date = datetime.now(timezone.utc)
         registration.decider_id = reviewer.id
+        registration.decision_date = datetime.now(timezone.utc)
         registration.save()
 
         reviewer_id = reviewer.id if reviewer else None
@@ -1636,13 +1637,18 @@ class RegistrationService:
         return pos
 
     @staticmethod
-    def _parse_timestamp(ts_str: str) -> datetime:
+    def parse_timestamp(ts_str: str) -> datetime:
         """Parse ISO timestamp ensuring UTC timezone."""
         try:
             dt = parser.isoparse(ts_str)
             return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
         except Exception as e:
             raise ValidationException(f"Invalid timestamp format: {e}") from e
+
+    @staticmethod
+    def _parse_timestamp(ts_str: str) -> datetime:
+        """Backward-compatible alias for parse_timestamp."""
+        return RegistrationService.parse_timestamp(ts_str)
 
     @staticmethod
     def _sign_cursor_payload(b64_payload: str) -> str:
