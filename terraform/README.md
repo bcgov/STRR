@@ -45,19 +45,17 @@ blocks that deployment. Add each additional target after its own verification.
 ### Google Cloud authentication
 
 The Terraform identity is `sa-strr-infra@bcrbk9-tools.iam.gserviceaccount.com`.
-The [SRE binding](https://github.com/bcgov/bcregistry-sre/blob/main/gcp/terraform/_config_project_other.auto.tfvars)
-trusts the GitHub subject `repo:bcgov/STRR:environment:dev`. That subject
-identifies the application environment and contains no branch restriction.
+[SRE #431](https://github.com/bcgov/bcregistry-sre/pull/431) switched DEV access to
+`repo:bcgov/STRR:environment:terraform-dev`.
 
-Before any live DEV run:
+Before a live DEV run, verify the following.
 
-1. Create the GitHub environment `terraform-dev` and allow deployments only
-   from the branch `main`. Keep the application `dev` environment available to
-   feature branches.
-2. In SRE, replace the service account's `dev` subject binding with
-   `repo:bcgov/STRR:environment:terraform-dev`. Verify that the old binding is
-   gone and that only protected `main` can enter the new environment. Switching
-   the workflow alone cannot restrict who can use the service account.
+1. Only protected `main` can deploy to the GitHub environment `terraform-dev`.
+   Feature branches can still deploy applications to `dev`.
+2. The [SRE binding](https://github.com/bcgov/bcregistry-sre/blob/main/gcp/terraform/_config_project_other.auto.tfvars)
+   grants the Terraform identity to `terraform-dev`. Confirm the live policy no longer
+   includes the `repo:bcgov/STRR:environment:dev` binding. That binding would
+   let feature branches use the Terraform identity.
 3. Before granting access for another target, verify a main-only restriction
    on its Google Cloud trust or GitHub environment. Keep the existing
    required reviewers on the `prod` environment.

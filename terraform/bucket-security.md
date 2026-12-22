@@ -90,9 +90,9 @@ review; do not describe an application delete as immediate erasure of all copies
    30-day cleanup rule and seven-day soft delete. Its IAM binding still needs
    verification through actual log delivery; the operator's bucket-policy read
    returned 403. This does not require a new personal IAM grant before bootstrap.
-3. Before the first live DEV plan or bootstrap, apply
-   [SRE #431](https://github.com/bcgov/bcregistry-sre/pull/431) and verify that
-   the `terraform-dev` binding replaced `dev` for `sa-strr-infra`.
+3. Before the first live DEV plan or bootstrap, verify that
+   [SRE #431](https://github.com/bcgov/bcregistry-sre/pull/431) replaced the
+   `dev` binding with `terraform-dev` for `sa-strr-infra`.
    After review and merge, run the temporary `bootstrap` action for each configured
    root in the target using the [workflow instructions](https://github.com/bcgov/STRR/blob/main/terraform/README.md#first-adoption).
    This records the existing resources in state without modifying them, then
@@ -112,6 +112,6 @@ review; do not describe an application delete as immediate erasure of all copies
 - [Google provider 6.50.0: lifecycle and logging fields](https://github.com/hashicorp/terraform-provider-google/blob/v6.50.0/website/docs/r/storage_bucket.html.markdown)
 
 Google generally recommends Cloud Audit Logs and soft delete for their respective
-use cases. STRR also requires bucket logging and bounded version history.
+use cases. STRR requested bucket logging and bounded version history.
 Verify the audit policy separately. The configuration excludes no scanner
 rules, findings, or files.
