@@ -25,7 +25,28 @@ on:
           - "prod"
 
 jobs:
+  terraform:
+    # Sandbox has no email topic for Terraform to manage.
+    if: >-
+      github.ref_protected &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      contains(fromJSON(vars.STRR_TERRAFORM_ENVIRONMENTS || '[]'), inputs.target || 'dev') &&
+      inputs.target != 'sandbox'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/strr-terraform.yaml
+    with:
+      stack: email
+      action: apply
+      target: ${{ inputs.target || 'dev' }}
+
   strr-email-cd:
+    needs: terraform
+    if: >-
+      !cancelled() &&
+      (needs.terraform.result == 'success' || needs.terraform.result == 'skipped')
     permissions:
       contents: write
       id-token: write
