@@ -2,7 +2,7 @@
   "name": "strr-base-web",
   "private": true,
   "type": "module",
-  "version": "0.0.71",
+  "version": "0.0.72",
   "engines": {
     "node": ">=24"
   },

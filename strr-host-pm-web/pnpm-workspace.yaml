@@ -7,6 +7,8 @@ allowBuilds:
   sharp: true
   unrs-resolver: true
 overrides:
+  # Nuxt only uses node-pre-gyp to find native bindings, which doesn't need tar.
+  '@mapbox/node-pre-gyp@2.0.3>tar': '-'
   'minimatch@>=9.0.0 <9.0.7': ^9.0.7
   'postcss-selector-parser@>=6.0.0 <6.1.5': ^6.1.5
 patchedDependencies:
