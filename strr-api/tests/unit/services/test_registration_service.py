@@ -38,6 +38,7 @@
 import json
 from datetime import datetime, timezone
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from freezegun import freeze_time
@@ -562,3 +563,84 @@ def test_registration_query_execute_query_cdc_updated_since(app, session, host_r
 def test_compute_renewal_expiry_date(today, expiry, expected):
     with freeze_time(f"{today} 18:00:00"):
         assert RegistrationService.compute_renewal_expiry_date(SimpleNamespace(expiry_date=expiry)) == expected
+
+
+# 6 pm in Vancouver, written in UTC, where it's already the next day.
+VANCOUVER_EVENING = "2027-01-16 01:00:00"  # 2027-01-15 in Vancouver (UTC-7 year-round from March 2026)
+VANCOUVER_EVENING_STANDARD_TIME = "2026-01-16 02:00:00"  # 2026-01-15 in Vancouver (UTC-8)
+
+
+@pytest.mark.parametrize(
+    "now, expiry, expired, new_expiry",
+    [
+        # Late, renewed in the evening: the new year starts on the Vancouver date
+        (VANCOUVER_EVENING, datetime(2027, 1, 14, 23, 59, 59), True, datetime(2028, 1, 14, 23, 59, 59)),
+        (VANCOUVER_EVENING_STANDARD_TIME, datetime(2026, 1, 14, 23, 59, 59), True, datetime(2027, 1, 14, 23, 59, 59)),
+        # Renewed in the evening of the expiry date: not late
+        (VANCOUVER_EVENING, datetime(2027, 1, 15, 23, 59, 59), False, datetime(2028, 1, 15, 23, 59, 59)),
+        # One second before and after midnight in Vancouver
+        ("2027-03-06 06:59:59", datetime(2027, 3, 5, 23, 59, 59), False, datetime(2028, 3, 5, 23, 59, 59)),
+        ("2027-03-06 07:00:00", datetime(2027, 3, 5, 23, 59, 59), True, datetime(2028, 3, 5, 23, 59, 59)),
+    ],
+)
+def test_renewal_uses_vancouver_date(now, expiry, expired, new_expiry):
+    registration = SimpleNamespace(expiry_date=expiry)
+    with freeze_time(now):
+        assert RegistrationService.is_registration_expired(registration) is expired
+        assert RegistrationService.compute_renewal_expiry_date(registration) == new_expiry
+
+
+@pytest.mark.parametrize("registration_type", list(Registration.RegistrationType))
+def test_new_registration_uses_vancouver_date(registration_type):
+    with (
+        freeze_time(VANCOUVER_EVENING),
+        patch.object(RegistrationService, "_get_registration_number", return_value="TST-1"),
+        patch.object(RegistrationService, "_create_host_registration", return_value=None),
+        patch.object(RegistrationService, "_create_platform_registration", return_value=None),
+        patch.object(RegistrationService, "_create_strata_hotel_registration", return_value=None),
+        patch.object(Registration, "save"),
+    ):
+        registration = RegistrationService._process_registration_request(1, 1, {}, {}, registration_type.value)
+
+    assert registration.start_date == datetime(2027, 1, 15, 8, 0, 0)
+    assert registration.expiry_date == datetime(2028, 1, 14, 23, 59, 59)
+
+
+@pytest.mark.parametrize(
+    "expiry_date, status",
+    [("2027-01-14", RegistrationStatus.EXPIRED), ("2027-01-15", RegistrationStatus.ACTIVE)],
+)
+def test_update_registration_dates_uses_vancouver_date(expiry_date, status):
+    registration = Registration()
+    with freeze_time(VANCOUVER_EVENING), patch.object(Registration, "save"):
+        RegistrationService.update_registration_dates(registration, expiry_date)
+    assert registration.status == status
+
+
+def test_certificate_shows_vancouver_issued_date():
+    contact = SimpleNamespace(is_primary=True, contact=SimpleNamespace(full_name=lambda: "Jane Doe"))
+    registration = SimpleNamespace(
+        id=1,
+        registration_number="TST-1",
+        start_date=datetime(2027, 1, 15, 8, 0, 0),
+        expiry_date=datetime(2028, 1, 14, 23, 59, 59),
+        rental_property=SimpleNamespace(
+            contacts=[contact],
+            address=SimpleNamespace(to_oneline_address=lambda: "1 Main St"),
+            property_type=PropertyType.SINGLE_FAMILY_HOME,
+        ),
+    )
+    service = "strr_api.services.registration_service"
+    with (
+        freeze_time(VANCOUVER_EVENING),
+        patch(f"{service}.UserService.get_or_create_user_in_context", return_value=None),
+        patch(f"{service}.render_template", return_value="") as render,
+        patch(f"{service}.HTML"),
+        patch(f"{service}.Certificate") as certificate,
+        patch(f"{service}.EventsService.save_event"),
+    ):
+        RegistrationService.generate_registration_certificate(registration)
+
+    assert render.call_args.kwargs["issued_date"] == "January 15, 2027"
+    # Stored in UTC, as before
+    assert certificate.call_args.kwargs["issued_date"] == datetime(2027, 1, 16, 1, 0, 0, tzinfo=timezone.utc)
