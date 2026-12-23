@@ -155,6 +155,35 @@ def test_get_jinja_template(cfg_app):
         assert "Cancelled" in tpl_reg_cancelled.render(reg_num="SH-12345")
 
 
+def test_host_registration_approval_lists_each_condition(cfg_app):
+    with cfg_app.app_context():
+        template = el._get_jinja_template("HOST_REGISTRATION_ACTIVE")
+        body = template.render(custom_content="• Minimum 7 nights\r\n\n• No <pets> & no parties")
+
+    assert "## Registration details" in body
+    assert "## Conditions\n\n- Minimum 7 nights\n- No &lt;pets&gt; &amp; no parties\n" in body
+    assert "## Questions?" in body
+
+
+@pytest.mark.parametrize("content", [None, "", "  \n• "])
+def test_host_registration_approval_without_conditions(cfg_app, content):
+    with cfg_app.app_context():
+        body = el._get_jinja_template("HOST_REGISTRATION_ACTIVE").render(custom_content=content)
+        standard = el._get_jinja_template("HOST_AUTO_APPROVED").render()
+
+    assert body == standard
+    assert "## Terms and conditions" in body
+    assert "## Conditions" not in body
+
+
+@pytest.mark.parametrize("email_type", ["HOST_AUTO_APPROVED", "HOST_FULL_REVIEW_APPROVED"])
+def test_host_application_approval_omits_conditions(cfg_app, email_type):
+    with cfg_app.app_context():
+        body = el._get_jinja_template(email_type).render(custom_content="• Minimum 7 nights")
+
+    assert "Minimum 7 nights" not in body
+
+
 def test_get_expiry_date():
     assert "2026" in el._get_expiry_date(
         {"header": {"registrationEndDate": "2026-06-15T12:00:00+00:00"}}
