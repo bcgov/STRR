@@ -95,7 +95,7 @@ const createNocTodoItem = (
   const isExpired = EXPIRED_NOC_STATUSES.has(status)
   const isHost = applicationType === ApplicationType.HOST
   const prefix = isProvisional ? 'provisionalNoc' : 'noc'
-  const nocEndDate = dateToString(applicationInfo.nocEndDate as Date, 'DDD')
+  const nocEndDate = dateToString(applicationInfo.nocEndDate as Date, 'DDD', true)
 
   const title1 = t('todos.' + prefix + '.title1')
   const title2 = t('todos.' + prefix + '.title2')

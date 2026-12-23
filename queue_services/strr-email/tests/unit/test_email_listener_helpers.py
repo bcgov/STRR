@@ -1,3 +1,5 @@
+from datetime import datetime
+from datetime import timezone
 from unittest.mock import MagicMock
 from unittest.mock import patch
 
@@ -464,7 +466,7 @@ def test_get_registration_update_email_content_for_host_noc_pending(cfg_app):
     noc1 = MagicMock(
         start_date=MagicMock(),
         content="Pending NOC",
-        end_date=MagicMock(strftime=MagicMock(return_value="April 1, 2026")),
+        end_date=datetime(2026, 4, 2, 6, 59, 59, tzinfo=timezone.utc),
     )
     pc = MagicMock(is_primary=True, contact=MagicMock(email="host@example.com"))
     rp = MagicMock(
@@ -530,7 +532,7 @@ def test_get_registration_update_email_content_for_strata_hotel_noc(cfg_app):
     noc = MagicMock(
         content="Strata NOC Notice",
         start_date=MagicMock(),
-        end_date=MagicMock(strftime=MagicMock(return_value="December 15, 2026")),
+        end_date=datetime(2026, 12, 16, 6, 59, 59, tzinfo=timezone.utc),
     )
     loc = MagicMock(
         street_address="100 Main St",
@@ -596,8 +598,8 @@ def test_get_application_update_email_content_for_strata_hotel_noc(mock_to_dict,
     }
     noc = MagicMock(
         content="Application NOC details",
-        end_date=MagicMock(strftime=MagicMock(return_value="January 10, 2027")),
-        creation_date=MagicMock(strftime=MagicMock(return_value="December 10, 2026")),
+        end_date=datetime(2027, 1, 11, 6, 59, 59, tzinfo=timezone.utc),
+        creation_date=datetime(2026, 12, 11, 1, 0, tzinfo=timezone.utc),
     )
     application = MagicMock(
         application_number="SH-9999",
@@ -618,6 +620,7 @@ def test_get_application_update_email_content_for_strata_hotel_noc(mock_to_dict,
     assert kwargs["postal_code"] == "V0N1B2"
     assert kwargs["noc_content"] == "Application NOC details"
     assert kwargs["noc_expiry_date"] == "January 10, 2027"
+    assert kwargs["noc_sent_date"] == "December 10, 2026"
     assert (
         kwargs["application_url"]
         == "https://strata.test.registry.gov.bc.ca/en-CA/strata-hotel/application/SH-9999"

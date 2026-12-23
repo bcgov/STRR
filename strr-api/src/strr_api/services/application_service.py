@@ -35,7 +35,7 @@
 
 import copy
 import hashlib
-from datetime import datetime, time, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 from flask import current_app
@@ -53,7 +53,7 @@ from strr_api.services.events_service import EventsService
 from strr_api.services.gcp_storage_service import GCPStorageService
 from strr_api.services.registration_service import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, RegistrationService
 from strr_api.services.user_service import UserService
-from strr_api.utils.date_util import DateUtil
+from strr_api.utils.noc_period import get_noc_period
 
 APPLICATION_TERMINAL_STATES = [
     Application.Status.FULL_REVIEW_APPROVED,
@@ -426,11 +426,8 @@ class ApplicationService:
         notice_of_consideration = NoticeOfConsideration()
         notice_of_consideration.content = content
         notice_of_consideration.application_id = application.id
-        notice_of_consideration.start_date = datetime.combine(
-            DateUtil.now_as_legislation_timezone() + timedelta(days=1), time(0, 1, 0)
-        )
-        days = current_app.config.get("NOC_EXPIRY_DAYS", 8)
-        notice_of_consideration.end_date = notice_of_consideration.start_date + timedelta(days=int(days))
+        days = int(current_app.config.get("NOC_EXPIRY_DAYS", 8))
+        notice_of_consideration.start_date, notice_of_consideration.end_date = get_noc_period(days)
         notice_of_consideration.save()
         application.status = (
             Application.Status.PROVISIONAL_REVIEW_NOC_PENDING
