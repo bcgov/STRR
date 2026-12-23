@@ -172,8 +172,8 @@ class RegistrationService:
     @classmethod
     def compute_renewal_expiry_date(cls, registration: Registration):
         """
-        Return the new expiry date for a renewal: TODAY + 365 days if registration is already
-        expired (expiry date in the past), otherwise current expiry + 365 days.
+        Return the new expiry date for a renewal: TODAY + 1 year - 1 day if registration is already
+        expired (expiry date in the past), the same as a new registration, otherwise current expiry + 1 year.
         Uses date-only comparison so 'expired' is unambiguous across timezones.
         """
         now = datetime.now(timezone.utc)
@@ -185,8 +185,10 @@ class RegistrationService:
         today_utc = now.date()
         expiry_date_only = expiry_utc.date()
         if expiry_date_only < today_utc:
-            # Expired: new expiry = TODAY + 365 days (end of day), so "days left" shows 365
-            new_expiry = (now + timedelta(days=365)).replace(hour=23, minute=59, second=59, microsecond=0)
+            # Expired: the new year starts today, so its last day is the day before today's anniversary (end of day)
+            new_expiry = (now + relativedelta(years=1) - relativedelta(days=1)).replace(
+                hour=23, minute=59, second=59, microsecond=0
+            )
         else:
             # Not expired: extend from current expiry
             new_expiry = registration.expiry_date + relativedelta(years=1)
