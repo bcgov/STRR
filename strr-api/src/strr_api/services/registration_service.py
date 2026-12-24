@@ -48,7 +48,7 @@ import random
 import re
 import traceback
 from copy import deepcopy
-from datetime import datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from time import perf_counter
 from typing import Any, Optional
 
@@ -101,6 +101,7 @@ from strr_api.services.events_service import EventsService
 from strr_api.services.gcp_storage_service import GCPStorageService
 from strr_api.services.snapshot_service import SnapshotService
 from strr_api.services.user_service import UserService
+from strr_api.utils.date_util import DateUtil
 from strr_api.utils.noc_period import get_noc_period
 
 logger = logging.getLogger("api")
@@ -160,39 +161,29 @@ class RegistrationService:
 
     @classmethod
     def is_registration_expired(cls, registration: Registration) -> bool:
-        """True if registration expiry date (calendar day) is before today. Date-only comparison."""
-        now = datetime.now(timezone.utc)
-        expiry = registration.expiry_date
-        if expiry.tzinfo is None:
-            expiry_utc = expiry.replace(tzinfo=timezone.utc)
-        else:
-            expiry_utc = expiry.astimezone(timezone.utc)
-        return expiry_utc.date() < now.date()
+        """
+        True if the registration's expiry date is before today's date in Vancouver.
+        The stored expiry is a Vancouver date with a fixed time (23:59:59), so only its date is used, unconverted.
+        """
+        return registration.expiry_date.date() < DateUtil.now_as_legislation_timezone().date()
 
     @classmethod
     def compute_renewal_expiry_date(cls, registration: Registration):
         """
-        Return the new expiry date for a renewal: TODAY + 365 days if registration is already
-        expired (expiry date in the past), otherwise current expiry + 365 days.
-        Uses date-only comparison so 'expired' is unambiguous across timezones.
+        Return the new expiry date for a renewal: TODAY + 1 year - 1 day if registration is already
+        expired (expiry date in the past), the same as a new registration, otherwise current expiry + 1 year.
+        TODAY is the date in Vancouver.
         """
-        now = datetime.now(timezone.utc)
-        expiry = registration.expiry_date
-        if expiry.tzinfo is None:
-            expiry_utc = expiry.replace(tzinfo=timezone.utc)
-        else:
-            expiry_utc = expiry.astimezone(timezone.utc)
-        today_utc = now.date()
-        expiry_date_only = expiry_utc.date()
-        if expiry_date_only < today_utc:
-            # Expired: new expiry = TODAY + 365 days (end of day), so "days left" shows 365
-            new_expiry = (now + timedelta(days=365)).replace(hour=23, minute=59, second=59, microsecond=0)
-        else:
-            # Not expired: extend from current expiry
-            new_expiry = registration.expiry_date + relativedelta(years=1)
-        if expiry.tzinfo is None:
-            return new_expiry.replace(tzinfo=None) if new_expiry.tzinfo else new_expiry
-        return new_expiry.astimezone(expiry.tzinfo) if new_expiry.tzinfo else new_expiry.replace(tzinfo=expiry.tzinfo)
+        if not cls.is_registration_expired(registration):
+            return registration.expiry_date + relativedelta(years=1)
+        # Expired: the new year starts today
+        expiry_date = cls._last_day_of_year_from(DateUtil.now_as_legislation_timezone().date())
+        return expiry_date.replace(tzinfo=registration.expiry_date.tzinfo)
+
+    @staticmethod
+    def _last_day_of_year_from(start: date) -> datetime:
+        """Return the expiry of a year that starts on the given date: the end of the day before its anniversary."""
+        return datetime.combine(start + relativedelta(years=1) - relativedelta(days=1), time(23, 59, 59))
 
     @classmethod
     def apply_renewal_expiry(cls, registration: Registration) -> None:
@@ -239,8 +230,9 @@ class RegistrationService:
         registration_details,
         registration_type,
     ):
-        start_date = datetime.combine(datetime.now(), time(8, 0, 0))
-        expiry_date = datetime.combine(start_date + relativedelta(years=1) - relativedelta(days=1), time(23, 59, 59))
+        today = DateUtil.now_as_legislation_timezone().date()
+        start_date = datetime.combine(today, time(8, 0, 0))
+        expiry_date = cls._last_day_of_year_from(today)
         registration_number = RegistrationService._get_registration_number(registration_details)
         registration = Registration(
             user_id=user_id,
@@ -723,7 +715,7 @@ class RegistrationService:
             "registration_number": f"{registration.registration_number}",
             "creation_date": f'{registration.start_date.strftime("%B %d, %Y")}',
             "expiry_date": f'{registration.expiry_date.strftime("%B %d, %Y")}',
-            "issued_date": f'{issued_date.strftime("%B %d, %Y")}',
+            "issued_date": f'{DateUtil.as_legislation_timezone(issued_date).strftime("%B %d, %Y")}',
             "rental_address": registration.rental_property.address.to_oneline_address(),
             "rental_type": registration.rental_property.property_type.value,
             "registrant": primary_property_contact.contact.full_name(),
@@ -1214,7 +1206,7 @@ class RegistrationService:
         registration.expiry_date = datetime.combine(expiry_date.date(), time(23, 59, 59))
         start_date = expiry_date - relativedelta(years=1)
         registration.start_date = datetime.combine(start_date.date(), time(8, 0, 0))
-        if registration.expiry_date < datetime.now():
+        if RegistrationService.is_registration_expired(registration):
             registration.status = RegistrationStatus.EXPIRED
         else:
             registration.status = RegistrationStatus.ACTIVE
