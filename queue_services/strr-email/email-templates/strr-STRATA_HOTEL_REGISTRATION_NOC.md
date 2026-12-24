@@ -25,7 +25,7 @@ If you need help uploading your documents or have any questions, please contact 
 
 # Important Deadline
 
-**Submission Deadline: {{noc_expiry_date}}**
+**Submission Deadline: {{noc_expiry_date}} 11:59 pm Pacific time.**
 
 You have an opportunity to be heard. Please provide the required information or documents by the deadline noted above. If we do not receive the necessary information by the deadline, your registration **may be cancelled** without further notice\*.
 
