@@ -24,15 +24,14 @@ export function dateStringToDate (dateString: string): Date | null {
 */
 export function dateToString (date: Date | string, format = 'y-MM-dd', toPacific = false) {
   const luxonFormat = format.replace('a', 't')
-  const jsDate = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)
-    ? DateTime.fromISO(date, { zone: 'America/Vancouver' }).plus({ minutes: 1 })
-    : DateTime.fromJSDate(new Date(date))
-  let formattedDate
-  if (toPacific) {
-    formattedDate = jsDate.setZone('America/Vancouver').toFormat(luxonFormat)
+  let dateTime
+  if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    // a date with no time is already a Vancouver date
+    dateTime = DateTime.fromISO(date, { zone: 'America/Vancouver' }).plus({ minutes: 1 })
   } else {
-    formattedDate = jsDate.toFormat(luxonFormat)
+    dateTime = toPacific ? toVancouverDateTime(date) : DateTime.fromJSDate(new Date(date))
   }
+  let formattedDate = dateTime.toFormat(luxonFormat)
   if (format.includes('t') || format.includes('a')) {
     formattedDate = formattedDate.replace(/(\d{1,4}[-/]\d{1,2}[-/]\d{1,2})\s/g, '$1, ')
   }
@@ -50,9 +49,7 @@ export function dateToString (date: Date | string, format = 'y-MM-dd', toPacific
  */
 export function dateToStringPacific (date: Date | string, format = 'y-MM-dd') {
   const locale = useNuxtApp().$i18n.locale.value
-  const jsDate = DateTime.fromJSDate(new Date(date), { zone: 'UTC' }) // convert to jsdate, assume UTC timezone
-  return jsDate
-    .setZone('America/Vancouver') // convert to pacific
+  return toVancouverDateTime(date)
     .setLocale(locale)
     .toFormat(format)
 }

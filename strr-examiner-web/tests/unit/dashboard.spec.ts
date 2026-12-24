@@ -1,11 +1,13 @@
 import { mountSuspended } from '@nuxt/test-utils/runtime'
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { ref, reactive, nextTick } from 'vue'
 import {
   mockApplications,
   mockHostApplicationWithReviewer,
   mockHostApplicationWithoutReviewer,
-  mockHostRegistration
+  mockHostRegistration,
+  mockProvisionalReviewApplication
 } from '../mocks/mockedData'
 import { enI18n } from '../mocks/i18n'
 import Dashboard from '~/pages/dashboard.vue'
@@ -134,6 +136,9 @@ describe('Examiner Dashboard Page', () => {
     await nextTick()
   })
 
+  // a page left mounted would keep its rows for the next one, which uses the same data key
+  afterEach(() => { wrapper.unmount() })
+
   it('should produce correct Host PR Requirements', () => {
     expect(wrapper.exists()).toBe(true)
     const getPrReq = (reg: ApiHostApplication) => wrapper.vm.getHostPrRequirements(reg)
@@ -241,6 +246,31 @@ describe('Examiner Dashboard Page', () => {
     // verify 'submissionDate' column does not exist (not in split dashboard view)
     const submissionDateColumn = columns.find((col: any) => col.key === 'submissionDate')
     expect(submissionDateColumn).toBeUndefined()
+  })
+
+  it('shows the time last modified for an application, but not for a registration', async () => {
+    mockUseExaminerFeatureFlags.mockReturnValue({
+      isSplitDashboardTableEnabled: ref(false), // only this view has the column
+      isNewDocumentIndicatorEnabled: ref(true)
+    })
+    // the API sends null until there's a decision
+    const { header, ...rest } = mockHostApplicationWithoutReviewer
+    const application = { ...rest, header: { ...header, decisionDate: null } }
+    mockStore = createMockStore()
+    mockStore.fetchApplications.mockResolvedValue({
+      applications: [application, mockProvisionalReviewApplication],
+      total: 2
+    })
+    wrapper.unmount()
+    clearNuxtData()
+    wrapper = await mountSuspended(Dashboard, { global: { plugins: [enI18n] } })
+    await flushPromises()
+
+    const column = wrapper.vm.columnsTable.findIndex((col: any) => col.key === 'lastModified')
+    const [applicationText, registrationText] = wrapper.findTestId('applications-table').findAll('tbody tr')
+      .map((row: any) => row.findAll('td')[column].text())
+    expect(applicationText).toMatch(/^\d{4}-\d{2}-\d{2}\s*\d{1,2}:\d{2}\s[ap]m$/)
+    expect(registrationText).toBe('2025-08-20')
   })
 
   describe('Filter Persistence', () => {
