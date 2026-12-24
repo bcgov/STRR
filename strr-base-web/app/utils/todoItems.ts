@@ -1,4 +1,5 @@
 import { DateTime } from 'luxon'
+import { daysUntilExpiry, toVancouverDateTime } from './date'
 import { HostActions } from '~/enums/host-actions'
 
 const RENEWAL_CLOSED_THRESHOLD_YEARS = 3
@@ -28,12 +29,6 @@ const NOC_TRANSLATION_PROPS = {
     "onClick=\"document.getElementById('summary-supporting-info').scrollIntoView({ behavior: 'smooth' })\"" +
     "class='text-blue-500 underline'>",
   linkEnd: '</button>'
-}
-
-// The API sends timestamps in UTC, sometimes with no offset, so read a string without one as UTC, not browser time
-const toVancouverDateTime = (date: Date | string): DateTime => {
-  const isoDate = date instanceof Date ? date.toISOString() : date
-  return DateTime.fromISO(isoDate, { zone: 'utc' }).setZone('America/Vancouver')
 }
 
 const createBeginAppTodo = (t: Function, localePath: Function, applicationPath: string): Todo => ({
@@ -176,11 +171,10 @@ export const getTodoRenewalInfo = (expiryDate: Date | string): {
   const { t } = useNuxtApp().$i18n
 
   const expDate = toVancouverDateTime(expiryDate)
-  const today = DateTime.now().setZone('America/Vancouver')
 
   // convert expiry date to medium format date, eg Apr 1, 2025
   const renewalDueDate = expDate.toLocaleString(DateTime.DATE_MED)
-  const daysToRenew = Math.floor(expDate.diff(today, 'days').toObject().days!)
+  const daysToRenew = daysUntilExpiry(expiryDate)
   const isOverdue = daysToRenew < 0
 
   const countdownLabel = isOverdue
