@@ -37,8 +37,10 @@
 
 import json
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
+from freezegun import freeze_time
 
 from strr_api.enums.enum import PropertyType, RegistrationStatus
 from strr_api.exceptions import ValidationException
@@ -534,3 +536,29 @@ def test_registration_query_execute_query_cdc_updated_since(app, session, host_r
 
         future = RegistrationService.execute_query({"updatedSince": "2999-01-01T00:00:00Z"}, can_export=True)
         assert future["items"] == []
+
+
+@pytest.mark.parametrize(
+    "today, expiry, expected",
+    [
+        # Late: today + 1 year - 1 day, however long ago it expired
+        ("2026-03-06", datetime(2026, 3, 5, 23, 59, 59), datetime(2027, 3, 5, 23, 59, 59)),
+        ("2026-03-06", datetime(2024, 6, 30, 23, 59, 59), datetime(2027, 3, 5, 23, 59, 59)),
+        # Late, and the new year contains Feb 29, 2028
+        ("2027-03-06", datetime(2027, 1, 20, 23, 59, 59), datetime(2028, 3, 5, 23, 59, 59)),
+        # Late, and the new year ends on Feb 29, 2028
+        ("2027-03-01", datetime(2027, 1, 20, 23, 59, 59), datetime(2028, 2, 29, 23, 59, 59)),
+        # Late, with a time zone, which is kept
+        (
+            "2026-03-06",
+            datetime(2026, 1, 20, 23, 59, 59, tzinfo=timezone.utc),
+            datetime(2027, 3, 5, 23, 59, 59, tzinfo=timezone.utc),
+        ),
+        # Not late, on the expiry date or before it: current expiry + 1 year
+        ("2026-03-06", datetime(2026, 3, 6, 23, 59, 59), datetime(2027, 3, 6, 23, 59, 59)),
+        ("2026-03-06", datetime(2026, 4, 10, 23, 59, 59), datetime(2027, 4, 10, 23, 59, 59)),
+    ],
+)
+def test_compute_renewal_expiry_date(today, expiry, expected):
+    with freeze_time(f"{today} 18:00:00"):
+        assert RegistrationService.compute_renewal_expiry_date(SimpleNamespace(expiry_date=expiry)) == expected

@@ -1,7 +1,6 @@
 import copy
 import json
 import os
-from datetime import datetime, timedelta, timezone
 from http import HTTPStatus
 from unittest.mock import patch
 
@@ -752,8 +751,8 @@ def test_host_renewal_manual_full_approval_set_aside_then_full_approval_single_e
 
 @patch("strr_api.services.strr_pay.create_invoice", return_value=MOCK_INVOICE_RESPONSE)
 @patch("strr_api.services.email_service.EmailService.send_application_status_update_email")
-def test_renewal_of_expired_registration_sets_expiry_to_today_plus_365_days(mock_email, session, client, jwt):
-    """When renewing an already-expired registration, new expiry must be TODAY + 365 days, not old_expiry + 365."""
+def test_renewal_of_expired_registration_gets_same_expiry_as_new_registration(mock_email, session, client, jwt):
+    """A registration renewed after it expired must expire on the same date as one created today."""
     with open(CREATE_HOST_REGISTRATION_REQUEST) as f:
         headers = create_header(jwt, [PUBLIC_USER], "Account-Id")
         headers["Account-Id"] = ACCOUNT_ID
@@ -772,8 +771,8 @@ def test_renewal_of_expired_registration_sets_expiry_to_today_plus_365_days(mock
 
         # Simulate long-expired registration (e.g. 400 days ago)
         expired_registration = RegistrationService.get_registration_by_id(registration_id)
-        old_expiry_date = expired_registration.expiry_date
-        expired_registration.expiry_date = old_expiry_date - relativedelta(days=400)
+        new_registration_expiry_date = expired_registration.expiry_date
+        expired_registration.expiry_date = new_registration_expiry_date - relativedelta(days=400)
         expired_registration.status = RegistrationStatus.EXPIRED.value
         expired_registration.save()
 
@@ -788,19 +787,7 @@ def test_renewal_of_expired_registration_sets_expiry_to_today_plus_365_days(mock
         assign_examiner_and_full_review_approve(client, jwt, renewal_application_number)
 
         registration = RegistrationService.get_registration_by_id(registration_id)
-        new_expiry = registration.expiry_date
-        now_utc = datetime.now(timezone.utc)
-        if new_expiry.tzinfo is None:
-            now = datetime.utcnow()
-        else:
-            now = now_utc
-
-        # New expiry must be in the future (bug was: old_expiry + 365 was still in the past)
-        assert new_expiry > now, "Renewed registration expiry must be in the future"
-        # Must be exactly TODAY + 365 days (allow 2 days tolerance for test run)
-        expected_min = now + timedelta(days=364)
-        expected_max = now + timedelta(days=366)
-        assert expected_min <= new_expiry <= expected_max, f"New expiry should be TODAY+365 days, got {new_expiry}"
+        assert registration.expiry_date == new_registration_expiry_date
         assert registration.status == RegistrationStatus.ACTIVE
 
 
