@@ -3,7 +3,6 @@
 from datetime import datetime
 from datetime import time
 from datetime import timedelta
-from datetime import timezone
 from uuid import uuid4
 
 import pytest
@@ -11,6 +10,7 @@ from strr_api.enums.enum import RegistrationStatus
 from strr_api.models import Application
 from strr_api.models import Registration
 from strr_api.models import User
+from strr_api.utils.date_util import DateUtil
 from strr_api.utils.renewal_window import RenewalWindow
 
 from renewal_reminders.job import has_renewal_in_progress_or_approved
@@ -24,11 +24,11 @@ APPROVED = Application.Status.AUTO_APPROVED
 
 
 def _add_registration(session, registration_type=Registration.RegistrationType.HOST, days=14):
-    """Add an active registration that expires at the end of the UTC day ``days`` from now."""
+    """Add an active registration that expires at the end of the Vancouver day ``days`` from now."""
     user = User()
     session.add(user)
     session.flush()
-    expiry_day = (datetime.now(timezone.utc) + timedelta(days=days)).date()
+    expiry_day = DateUtil.now_as_legislation_timezone().date() + timedelta(days=days)
     registration = Registration(
         registration_type=registration_type,
         registration_number=f"T{uuid4().hex[:12]}",
