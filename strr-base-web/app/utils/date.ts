@@ -72,6 +72,27 @@ export function dateToStringPacific (date: Date | string, format = 'y-MM-dd') {
 // }
 
 /**
+ * Convert a timestamp from the API to a DateTime in Vancouver.
+ * The API sends timestamps in UTC, sometimes with no offset, so read a string without one as UTC, not browser time.
+ */
+export function toVancouverDateTime (date: Date | string): DateTime {
+  const isoDate = date instanceof Date ? date.toISOString() : date
+  return DateTime.fromISO(isoDate, { zone: 'utc' }).setZone('America/Vancouver')
+}
+
+/**
+ * Calculates the number of days from today until a registration's expiry date: 0 on the expiry date, negative after it.
+ * A registration is valid until the end of its expiry date in Vancouver, so this counts dates and ignores the time.
+ *
+ * @param expiryDate - The registration's expiry date, as sent by the API.
+ * @returns The number of days until the expiry date, or NaN if the date is invalid.
+ */
+export function daysUntilExpiry (expiryDate: Date | string): number {
+  const today = DateTime.now().setZone('America/Vancouver').startOf('day')
+  return toVancouverDateTime(expiryDate).startOf('day').diff(today, 'days').days
+}
+
+/**
  * Calculates the number of full days remaining until a given end date.
  * If isElapsed is true, it calculates the number of full days since the end date.
  *

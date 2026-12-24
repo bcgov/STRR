@@ -107,19 +107,19 @@ const getRenewalDraftApplicationNumber = (registration: RegistrationRecord): str
   return renewalDraft?.applicationNumber
 }
 
-/** Calculates whole days remaining until the expiry date in Pacific time. */
+/** Calculates the days until the expiry date in Vancouver: 0 on that date, when the registration is still valid. */
 const getDaysUntilExpiry = (expiryDate?: string): number | null => {
   if (!expiryDate) {
     return null
   }
 
-  const expiry = DateTime.fromISO(expiryDate).setZone('America/Vancouver')
+  const expiry = DateTime.fromISO(expiryDate, { zone: 'utc' }).setZone('America/Vancouver')
   if (!expiry.isValid) {
     return null
   }
-  const today = DateTime.now().setZone('America/Vancouver')
+  const today = DateTime.now().setZone('America/Vancouver').startOf('day')
 
-  return Math.floor(expiry.diff(today, 'days').toObject().days ?? 0)
+  return expiry.startOf('day').diff(today, 'days').days
 }
 
 /** Maps an expiry date to an expiry state used for UI styling and actions. */

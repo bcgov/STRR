@@ -1,3 +1,5 @@
+import { daysUntilExpiry } from './date'
+
 // dashboard list table column formatters
 export function getLastStatusChangeColumn (heading: ApplicationHeader) {
   if (heading.registrationStatus !== undefined) {
@@ -19,8 +21,7 @@ export function getDaysToExpiryColumn (heading: ApplicationHeader): { label: str
     return { label: '-', value: NaN }
   }
 
-  // @ts-expect-error - endDate is an iso string
-  const daysTillExpiry = dayCountdown(endDate) // get days till expiry
+  const daysTillExpiry = daysUntilExpiry(endDate)
 
   if (daysTillExpiry < 0) {
     return { label: t('label.expired'), value: -1 }

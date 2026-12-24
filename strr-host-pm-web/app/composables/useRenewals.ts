@@ -53,7 +53,7 @@ export const useRenewals = () => {
     return dt.isValid ? dt.toLocaleString(DateTime.DATE_MED) : ''
   })
 
-  // number of days for renewal due date
+  // number of days until the expiry date in Vancouver: 0 on that date, when the registration is still valid
   const renewalDateCounter = computed((): number => {
     const expiryDate = registration.value?.expiryDate
     if (!expiryDate) {
@@ -63,9 +63,8 @@ export const useRenewals = () => {
     if (!expDate.isValid) {
       return 0
     }
-    const today = DateTime.now().setZone('America/Vancouver')
-    const days = expDate.diff(today, 'days').days
-    return days !== undefined && !Number.isNaN(days) ? Math.floor(days) : 0
+    const today = DateTime.now().setZone('America/Vancouver').startOf('day')
+    return expDate.startOf('day').diff(today, 'days').days
   })
 
   const getRegistrationRenewalTodos = async () => {
