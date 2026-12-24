@@ -111,11 +111,12 @@ def test_single_idempotent_skip(mocker, app, session, setup_bulk_parents):
 
     from renewal_reminders.job import renewal_job_key
     from renewal_reminders.job import run
+    from renewal_reminders.job import vancouver_date_in
 
     interaction = CustomerInteraction(
         registration_id=expected_day_ids[0],
         channel=ChannelType.EMAIL,
-        idempotency_key=renewal_job_key(days=3),
+        idempotency_key=renewal_job_key(vancouver_date_in(3), 3),
     )
     session.add(interaction)
     session.flush()
@@ -176,6 +177,7 @@ def test_idempotent_skip(mocker, app, session, setup_bulk_parents):
 
     from renewal_reminders.job import renewal_job_key
     from renewal_reminders.job import run
+    from renewal_reminders.job import vancouver_date_in
 
     expected_skip_count = 0
     for reg_group in graph_info["target_reg_ids"]:
@@ -186,7 +188,7 @@ def test_idempotent_skip(mocker, app, session, setup_bulk_parents):
             interaction = CustomerInteraction(
                 registration_id=reg,
                 channel=ChannelType.EMAIL,
-                idempotency_key=renewal_job_key(days=reg_group),
+                idempotency_key=renewal_job_key(vancouver_date_in(reg_group), reg_group),
             )
             session.add(interaction)
     session.flush()
