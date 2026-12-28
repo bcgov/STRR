@@ -4428,7 +4428,7 @@ files = [
 
 [[package]]
 name = "strr-api"
-version = "0.3.35"
+version = "0.3.64"
 description = ""
 optional = false
 python-versions = ">=3.12.2,<3.15"
@@ -4437,6 +4437,7 @@ files = []
 develop = false
 
 [package.dependencies]
+cachelib = "^0.13.0"
 cloud-sql-python-connector = "^1.16.0"
 coloredlogs = "^15.0.1"
 flasgger = "^0.9.7.1"
@@ -4470,8 +4471,8 @@ weasyprint = "^70.0"
 [package.source]
 type = "git"
 url = "https://github.com/bcgov/STRR.git"
-reference = "6a31a888e9c7a659031570b1a92e5f39bc41d27a"
-resolved_reference = "6a31a888e9c7a659031570b1a92e5f39bc41d27a"
+reference = "6a3bbc8b788f70ff3f1b5d3beada093b9c3eb6c5"
+resolved_reference = "6a3bbc8b788f70ff3f1b5d3beada093b9c3eb6c5"
 subdirectory = "strr-api"
 
 [[package]]
@@ -5157,4 +5158,4 @@ test = ["pytest"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12.2,<3.15"
-content-hash = "a8fc9d019cdd489c7da9cea805c3fe31fba9f74a3b0133c2248cb80f8522de14"
+content-hash = "845fcb784485e7f2c18860d9d9b150673e596e5b67104862a8b04827121dc635"

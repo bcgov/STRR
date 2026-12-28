@@ -26,6 +26,7 @@ from strr_api.models import db
 from strr_api.models.events import Events
 from strr_api.models.rental import Registration
 from strr_api.services.events_service import EventsService
+from strr_api.services.flags import RENEWAL_GRACE_PERIOD, flags
 from strr_api.utils.date_util import DateUtil
 
 from registration_expiry.config import CONFIGURATION
@@ -89,10 +90,13 @@ def update_status_for_registration_expired_applications(app):
 
 def run():
     """Run the registration-expiry job."""
+    app = create_app()
     try:
-        app = create_app()
+        flags.init_app(app, (RENEWAL_GRACE_PERIOD,))
         with app.app_context():
             app.logger.info("Starting registration expiry job")
             update_status_for_registration_expired_applications(app)
     except Exception as err:  # pylint: disable=broad-except
         app.logger.error(f"Unexpected error: {str(err)}")
+    finally:
+        flags.close(app)

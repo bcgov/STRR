@@ -49,6 +49,7 @@ class _Config:  # pylint: disable=too-few-public-methods
     """Base class configuration."""
 
     PROJECT_ROOT = os.path.abspath(os.path.dirname(__file__))
+    LD_SDK_KEY = os.getenv("LD_SDK_KEY")
     SENTRY_DSN = os.getenv("SENTRY_DSN", "")
 
     SQLALCHEMY_DATABASE_URI, SQLALCHEMY_ENGINE_OPTIONS = sqlalchemy_settings_from_env()

@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "renewal-reminders"
-version = "1.1.2"
+version = "1.1.4"
 description = ""
 authors = []
 packages = [{include = "renewal_reminders", from = "src"}]
@@ -21,7 +21,7 @@ pg8000 = "^1.31.2"
 gcp-queue = { git = "https://github.com/bcgov/sbc-connect-common.git", subdirectory = "python/gcp-queue", branch = "main" }
 structured-logging = { git = "https://github.com/bcgov/sbc-connect-common.git", subdirectory = "python/structured-logging", branch = "main" }
 # strr-api = {path = "../../strr-api", develop = true}
-strr-api = {git = "https://github.com/bcgov/STRR.git", rev = "2c0392dd9d6b452c98b4bf4be020ccbc3f77af08", subdirectory = "strr-api"}
+strr-api = {git = "https://github.com/bcgov/STRR.git", rev = "6a3bbc8b788f70ff3f1b5d3beada093b9c3eb6c5", subdirectory = "strr-api"}
 nanoid = "^2.0.0"
 
 
