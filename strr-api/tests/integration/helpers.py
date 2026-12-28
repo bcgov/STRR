@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, time, timedelta
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from werkzeug.test import TestResponse
 
@@ -137,3 +139,12 @@ def assert_unauthenticated_returns_401_for_protected_prefix(client, app, prefix:
         path = resolve_path_for_unauth(rule)
         rv = unauthenticated_request(client, method, path)
         assert rv.status_code == HTTPStatus.UNAUTHORIZED, f"{method} {rule}"
+
+
+def assert_noc_ends_on_eighth_day(noc: dict) -> None:
+    """Assert that the NOC ends at 11:59:59 pm Vancouver time on the eighth day after the day it was sent."""
+    vancouver = ZoneInfo("America/Vancouver")
+    sent = datetime.fromisoformat(noc["nocSentDate"]).astimezone(vancouver)
+    end = datetime.fromisoformat(noc["nocEndDate"]).astimezone(vancouver)
+    assert end.date() == sent.date() + timedelta(days=8)
+    assert end.time() == time(23, 59, 59)

@@ -59,7 +59,7 @@ export const useDashboardTodos = () => {
       registration.value?.nocStatus === RegistrationNocStatus.NOC_EXPIRED
     ) {
       const translationProps = getScrollLinkTranslationProps()
-      const nocEndDate = dateToString((permitDetails.value as HostRegistrationResp).nocEndDate as Date)
+      const nocEndDate = dateToString((permitDetails.value as HostRegistrationResp).nocEndDate as Date, 'DDD', true)
       const isExpired = registration.value?.nocStatus === RegistrationNocStatus.NOC_EXPIRED
 
       todos.value.push({

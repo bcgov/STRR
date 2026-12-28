@@ -53,7 +53,7 @@ const setupDashboardTodos = () => {
       linkEnd: '</button>'
     }
 
-    const nocEndDate = dateToString((permitDetails.value as HostRegistrationResp).nocEndDate as Date)
+    const nocEndDate = dateToString((permitDetails.value as HostRegistrationResp).nocEndDate as Date, 'DDD', true)
     const isExpired = nocStatus === RegistrationNocStatus.NOC_EXPIRED
 
     todos.value.push({
