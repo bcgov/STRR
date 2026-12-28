@@ -216,6 +216,22 @@ def test_post_application_document_ok_patched_upload(
     assert upload_bytes == content
 
 
+@patch("strr_api.services.document_service.DocumentService.upload_document", return_value="<b>hello.pdf</b>")
+def test_post_application_document_returns_string_as_json(
+    mock_upload, client, headers_public_user, serializable_application
+):
+    num = serializable_application["application_number"]
+    rv = client.post(
+        f"/applications/{num}/documents",
+        headers=headers_public_user(),
+        data={"file": (BytesIO(PDF_BYTES), "hello.pdf"), "documentType": "OTHERS"},
+    )
+
+    assert_status(rv, HTTPStatus.CREATED)
+    assert rv.mimetype == "application/json"
+    assert rv.get_json() == mock_upload.return_value
+
+
 def test_put_application_document_ok_patched_upload(client, session, headers_public_user, serializable_application):
     num = serializable_application["application_number"]
     app_model = AppModel.find_by_application_number(num)
