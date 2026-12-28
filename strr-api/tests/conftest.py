@@ -38,7 +38,6 @@ from contextlib import contextmanager
 
 import pytest
 from flask import g
-from ldclient.integrations.test_data import TestData
 
 pytest_plugins = (
     "strr_test_utils.utils_fixtures",
@@ -65,13 +64,6 @@ def not_raises(exception):
         yield
     except exception:
         raise pytest.fail(f"DID RAISE {exception}")
-
-
-@pytest.fixture(scope="session")
-def ld():
-    """LaunchDarkly TestData source."""
-    td = TestData.data_source()
-    yield td
 
 
 @pytest.fixture
