@@ -16,7 +16,7 @@
 import logging
 import os
 import traceback
-from datetime import datetime
+from datetime import datetime, time
 
 from flask import Flask
 from sentry_sdk.integrations.logging import LoggingIntegration
@@ -56,16 +56,21 @@ def register_shellcontext(app):
 
 
 def update_status_for_registration_expired_applications(app):
-    """getting the date in the same format as the db"""
-    cut_off_datetime = DateUtil.as_legislation_timezone(datetime.utcnow())
+    """Expire the active and suspended registrations whose expiry date has passed in Vancouver.
 
-    # Get the registration status for applications older then now.
+    The stored expiry_date is a Vancouver date with no time zone, so it is compared as is. A
+    registration stays valid until the end of its expiry date.
+    """
+    start_of_today = datetime.combine(
+        DateUtil.now_as_legislation_timezone().date(), time.min
+    )
+
     rentals = Registration.query.filter(
         and_(
             Registration.status.in_(
                 [RegistrationStatus.ACTIVE.value, RegistrationStatus.SUSPENDED.value]
             ),
-            Registration.expiry_date < cut_off_datetime,
+            Registration.expiry_date < start_of_today,
         )
     ).all()
 

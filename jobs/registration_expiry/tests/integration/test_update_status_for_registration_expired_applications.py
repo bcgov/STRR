@@ -6,6 +6,8 @@ from uuid import uuid4
 
 import pytest
 from freezegun import freeze_time
+from freezegun.api import FakeDatetime
+from pg8000.converters import datetime_out
 from strr_api.enums.enum import RegistrationStatus
 from strr_api.models import Registration, User
 
@@ -16,6 +18,18 @@ pytestmark = pytest.mark.integration
 
 def _reg_number() -> str:
     return f"INT-{uuid4().hex[:12]}"
+
+
+@pytest.fixture
+def send_frozen_datetimes_as_real(session):
+    """Make pg8000 send freezegun's datetimes the way it sends real ones.
+
+    pg8000 converts a real datetime that has a time zone to UTC, but doesn't recognise freezegun's
+    subclass and sends its local time as text. Without this, a cutoff that has a time zone passes
+    these tests and is hours off when deployed.
+    """
+    connection = session.connection().connection.driver_connection
+    connection.register_out_adapter(FakeDatetime, datetime_out)
 
 
 @freeze_time("2026-06-01 12:00:00")
@@ -106,3 +120,46 @@ def test_does_not_select_cancelled_expired_or_future(session, app):
 
     assert r_cancelled.status == RegistrationStatus.CANCELLED
     assert r_already_expired.status == RegistrationStatus.EXPIRED
+
+
+@pytest.mark.parametrize("registration_type", list(Registration.RegistrationType))
+@pytest.mark.parametrize(
+    "status", [RegistrationStatus.ACTIVE, RegistrationStatus.SUSPENDED]
+)
+@pytest.mark.parametrize(
+    ("now_utc", "expiry_date", "expired"),
+    [
+        # Daylight time: 6 pm, 11:59:59 pm and midnight in Vancouver.
+        ("2026-06-02 01:00:00", datetime(2026, 6, 1, 23, 59, 59), False),
+        ("2026-06-02 06:59:59", datetime(2026, 6, 1, 23, 59, 59), False),
+        ("2026-06-02 07:00:00", datetime(2026, 6, 1, 23, 59, 59), True),
+        # Standard time (before March 9, 2026): 11:59:59 pm and midnight in Vancouver.
+        ("2026-01-16 07:59:59", datetime(2026, 1, 15, 23, 59, 59), False),
+        ("2026-01-16 08:00:00", datetime(2026, 1, 15, 23, 59, 59), True),
+    ],
+)
+@pytest.mark.usefixtures("send_frozen_datetimes_as_real")
+def test_expires_at_the_end_of_the_expiry_date_in_vancouver(
+    session, app, registration_type, status, now_utc, expiry_date, expired
+):
+    """A registration is valid until 11:59:59 pm Vancouver time on its expiry date."""
+    user = User()
+    session.add(user)
+    session.flush()
+    registration = Registration(
+        registration_type=registration_type,
+        registration_number=_reg_number(),
+        sbc_account_id=92001,
+        status=status,
+        user_id=user.id,
+        start_date=datetime(2025, 6, 2),
+        expiry_date=expiry_date,
+    )
+    session.add(registration)
+    session.commit()
+
+    with freeze_time(now_utc):
+        update_status_for_registration_expired_applications(app)
+
+    session.refresh(registration)
+    assert registration.status == (RegistrationStatus.EXPIRED if expired else status)

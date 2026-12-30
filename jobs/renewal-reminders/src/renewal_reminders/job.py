@@ -13,9 +13,8 @@
 # limitations under the License.
 """Registration Renewal Reminder Job."""
 
-from datetime import datetime
+from datetime import date
 from datetime import timedelta
-from datetime import timezone
 import logging
 import os
 import traceback
@@ -37,6 +36,7 @@ from strr_api.services.application_service import RENEWAL_FINISHED_STATES
 from strr_api.services.email_service import EmailService
 from strr_api.services.events_service import Events
 from strr_api.services.events_service import EventsService
+from strr_api.utils.date_util import DateUtil
 from strr_api.utils.renewal_window import RenewalWindow
 
 from renewal_reminders.config import _Config
@@ -48,7 +48,15 @@ from .app import create_app
 setup_logging(os.path.join(os.path.abspath(os.path.dirname(__file__)), "logging.conf"))
 
 
-def renewal_job_key(target_date: datetime = datetime.now(timezone.utc), days: int = 0) -> str:
+def vancouver_date_in(days: int) -> date:
+    """Return the date ``days`` from today in Vancouver.
+
+    The stored expiry_date is a Vancouver date with no time zone, so compare it with this date.
+    """
+    return DateUtil.now_as_legislation_timezone().date() + timedelta(days=days)
+
+
+def renewal_job_key(target_date: date, days: int = 0) -> str:
     """create a job key for this particular type of run."""
     return f"{target_date.year}:RENEWAL_REMINDER:{days}"
 
@@ -89,7 +97,7 @@ def send_forty_days_reminder(app, registration_type):
         app.logger.info("Starting 40 days renewal notifications")
 
         days = 40
-        target_date = (datetime.now(timezone.utc) + timedelta(days=days)).date()
+        target_date = vancouver_date_in(days)
         job_key = renewal_job_key(target_date, days)
 
         # Create the subquery correlating CustomerInteraction to Registrations
@@ -130,7 +138,7 @@ def send_three_days_reminder(app, registration_type):
         app.logger.info("Starting 3 days renewal notifications")
 
         days = 3
-        target_date = (datetime.now(timezone.utc) + timedelta(days=days)).date()
+        target_date = vancouver_date_in(days)
         job_key = renewal_job_key(target_date, days)
 
         # Create the subquery correlating CustomerInteraction to Registrations
@@ -164,7 +172,7 @@ def send_fourteen_days_reminder(app, registration_type):
     with app.app_context():
         app.logger.info("Starting 14 days renewal notifications")
         days = 14
-        target_date = (datetime.now(timezone.utc) + timedelta(days=days)).date()
+        target_date = vancouver_date_in(days)
         job_key = renewal_job_key(target_date, days)
 
         # Create the subquery correlating CustomerInteraction to Registrations
@@ -199,7 +207,7 @@ def send_sixty_days_reminder_for_strata_hotels(app):
     with app.app_context():
         app.logger.info("Starting 60 days renewal notifications")
         days = 60
-        target_date = (datetime.now(timezone.utc) + timedelta(days=days)).date()
+        target_date = vancouver_date_in(days)
         job_key = renewal_job_key(target_date, days)
 
         # Create the subquery correlating CustomerInteraction to Registrations
@@ -235,7 +243,7 @@ def send_thirty_days_reminder_for_strata_hotels(app):
     with app.app_context():
         app.logger.info("Starting 30 days renewal notifications")
         days = 30
-        target_date = (datetime.now(timezone.utc) + timedelta(days=days)).date()
+        target_date = vancouver_date_in(days)
         job_key = renewal_job_key(target_date, days)
 
         # Create the subquery correlating CustomerInteraction to Registrations
