@@ -1,6 +1,4 @@
 <script setup lang="ts">
-
-import { DateTime } from 'luxon'
 import { FAILURE_RECIPIENT_STATUSES, useFilingHistory } from '~/composables/useFilingHistory'
 
 defineEmits<{ close: [void] }>()
@@ -20,7 +18,7 @@ const {
 } = await useFilingHistory()
 
 const toPacificDate = (val: string, fmt: string): string =>
-  val ? DateTime.fromISO(val, { zone: 'utc' }).setZone('America/Vancouver').toFormat(fmt).toLowerCase() : ''
+  val ? toVancouverDateTime(val).toFormat(fmt).toLowerCase() : ''
 
 const formatSentDateTime = (val: string): string => toPacificDate(val, 'MMM dd, yyyy, h:mm a')
 const formatHistoryDate = (val: string): string => toPacificDate(val, 'MMM dd, yyyy')

@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { DateTime } from 'luxon'
 const { t } = useNuxtApp().$i18n
 const localePath = useLocalePath()
 const accountStore = useConnectAccountStore()
@@ -107,28 +106,13 @@ const getRenewalDraftApplicationNumber = (registration: RegistrationRecord): str
   return renewalDraft?.applicationNumber
 }
 
-/** Calculates the days until the expiry date in Vancouver: 0 on that date, when the registration is still valid. */
-const getDaysUntilExpiry = (expiryDate?: string): number | null => {
-  if (!expiryDate) {
-    return null
-  }
-
-  const expiry = DateTime.fromISO(expiryDate, { zone: 'utc' }).setZone('America/Vancouver')
-  if (!expiry.isValid) {
-    return null
-  }
-  const today = DateTime.now().setZone('America/Vancouver').startOf('day')
-
-  return expiry.startOf('day').diff(today, 'days').days
-}
-
 /** Maps an expiry date to an expiry state used for UI styling and actions. */
 const getExpiryState = (expiryDate?: string, hasRenewalWindowStarted?: boolean): ExpiryState => {
-  const daysUntilExpiry = getDaysUntilExpiry(expiryDate)
-  if (daysUntilExpiry === null) {
+  const daysLeft = expiryDate ? daysUntilExpiry(expiryDate) : Number.NaN
+  if (Number.isNaN(daysLeft)) {
     return ExpiryState.ACTIVE
   }
-  if (daysUntilExpiry < 0) {
+  if (daysLeft < 0) {
     return ExpiryState.EXPIRED
   }
   if (hasRenewalWindowStarted) {

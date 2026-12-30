@@ -30,7 +30,8 @@ vi.mock('@/composables/useHostFeatureFlags', () => ({
   })
 }))
 
-vi.mock('#baseWeb/utils/todoItems', () => ({
+vi.mock('#baseWeb/utils/todoItems', async importOriginal => ({
+  ...await importOriginal<typeof import('#baseWeb/utils/todoItems')>(),
   getTodoRegistration: (...args: unknown[]) => mockGetTodoRegistration(...args)
 }))
 
@@ -110,7 +111,7 @@ describe('Computed Properties in Renewals', () => {
   })
 
   it('renewalDueDate - format expiry date as medium date', () => {
-    mockRegistration.value = { ...mockHostRegistration, expiryDate: '2026-01-01' as any }
+    mockRegistration.value = { ...mockHostRegistration, expiryDate: '2026-01-01T23:59:59' }
     const { renewalDueDate } = useRenewals()
     expect(renewalDueDate.value).toBe('Jan 1, 2026')
   })
