@@ -108,7 +108,7 @@ const getRenewalDraftApplicationNumber = (registration: RegistrationRecord): str
 
 /** Maps an expiry date to an expiry state used for UI styling and actions. */
 const getExpiryState = (expiryDate?: string, hasRenewalWindowStarted?: boolean): ExpiryState => {
-  const daysLeft = expiryDate ? daysUntilExpiry(expiryDate) : NaN
+  const daysLeft = expiryDate ? daysUntilExpiry(expiryDate) : Number.NaN
   if (Number.isNaN(daysLeft)) {
     return ExpiryState.ACTIVE
   }
