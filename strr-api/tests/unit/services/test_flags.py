@@ -33,6 +33,14 @@ def test_shared_defaults_are_off(service, ld, caplog):
     assert any(record.levelno == logging.DEBUG for record in caplog.records)
 
 
+def test_job_logs_execution_when_revision_is_missing(service, ld, monkeypatch, caplog):
+    monkeypatch.delenv("K_REVISION")
+    monkeypatch.setenv("CLOUD_RUN_EXECUTION", "test-job-run")
+    caplog.set_level(logging.INFO)
+    flags.init_app(service, (RENEWAL_GRACE_PERIOD,), td=ld)
+    assert "revision=test-job-run" in caplog.text
+
+
 def test_changes_and_non_boolean_values(service):
     data = FlagData.data_source()
     flags.init_app(service, (RENEWAL_GRACE_PERIOD,), td=data)

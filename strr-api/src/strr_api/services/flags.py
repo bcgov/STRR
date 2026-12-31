@@ -17,9 +17,8 @@ PLATFORM_API_GRACE_PERIOD = "enable-platform-api-grace-period"
 
 
 def _log(level, message, *args):
-    logging.getLogger(__name__).log(
-        level, "LaunchDarkly pid=%s revision=%s " + message, os.getpid(), os.getenv("K_REVISION", "local"), *args
-    )
+    revision = os.getenv("K_REVISION") or os.getenv("CLOUD_RUN_EXECUTION") or "local"
+    logging.getLogger(__name__).log(level, "LaunchDarkly pid=%s revision=%s " + message, os.getpid(), revision, *args)
 
 
 def _context(user: User | None, account_id: str | None) -> Context:
