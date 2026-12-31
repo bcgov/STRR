@@ -1,10 +1,26 @@
+import json
 import logging
 import secrets
 import string
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 from structlog.testing import capture_logs
+
+
+@pytest.fixture(scope="session")
+def ld():
+    """Provide offline LaunchDarkly defaults for the API and jobs that use flags."""
+    from ldclient.integrations.test_data import TestData
+
+    data = TestData.data_source()
+    defaults = json.loads(
+        Path(__file__).with_name("flags.json").read_text(encoding="utf-8")
+    )
+    for key, enabled in defaults.items():
+        data.update(data.flag(key).variation_for_all(enabled))
+    return data
 
 
 @pytest.fixture(scope="function")

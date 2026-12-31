@@ -4,14 +4,19 @@ from __future__ import annotations
 
 from datetime import datetime
 from datetime import timezone
+from functools import partial
+import logging
 from unittest.mock import call
 from unittest.mock import MagicMock
 from unittest.mock import patch
 
 from freezegun import freeze_time
+from ldclient.integrations.test_data import TestData as FlagData
 import pytest
 from strr_api.models.rental import Registration
 from strr_api.services.events_service import Events
+from strr_api.services.flags import flags
+from strr_api.services.flags import RENEWAL_GRACE_PERIOD
 
 from renewal_reminders.job import create_app
 from renewal_reminders.job import renewal_job_key
@@ -32,7 +37,7 @@ def job_app(mocker):
 @pytest.fixture
 def mock_flask_app_for_run(mocker):
     """Minimal Flask app stub used when exercising ``run()`` in isolation."""
-    mock_app = MagicMock()
+    mock_app = MagicMock(config={}, extensions={})
     context = MagicMock()
     context.__enter__ = MagicMock(return_value=None)
     context.__exit__ = MagicMock(return_value=False)
@@ -166,33 +171,41 @@ def test_send_sixty_days_strata_hotel_sends_without_application_query(job_app, m
     mock_events.assert_called_once()
 
 
-def test_run_invokes_all_reminder_steps(mocker, mock_flask_app_for_run):
+@pytest.mark.parametrize("enabled", [False, True])
+def test_run_invokes_all_reminder_steps(mocker, job_app, enabled, caplog):
+    data = FlagData.data_source()
+    data.update(data.flag(RENEWAL_GRACE_PERIOD).variation_for_all(enabled))
+    mocker.patch.object(flags, "init_app", partial(flags.init_app, td=data))
     m40 = mocker.patch("renewal_reminders.job.send_forty_days_reminder")
     m14 = mocker.patch("renewal_reminders.job.send_fourteen_days_reminder")
     m3 = mocker.patch("renewal_reminders.job.send_three_days_reminder")
     m60 = mocker.patch("renewal_reminders.job.send_sixty_days_reminder_for_strata_hotels")
     m30 = mocker.patch("renewal_reminders.job.send_thirty_days_reminder_for_strata_hotels")
 
-    run(mock_flask_app_for_run)
+    with caplog.at_level(logging.INFO):
+        run(job_app)
+
+    assert f"startup {RENEWAL_GRACE_PERIOD}={enabled}" in caplog.text
+    assert "featureflags" not in job_app.extensions
 
     host = Registration.RegistrationType.HOST
     platform = Registration.RegistrationType.PLATFORM
 
     m40.assert_has_calls(
         [
-            call(mock_flask_app_for_run, registration_type=host),
-            call(mock_flask_app_for_run, registration_type=platform),
+            call(job_app, registration_type=host),
+            call(job_app, registration_type=platform),
         ]
     )
     m14.assert_has_calls(
         [
-            call(mock_flask_app_for_run, registration_type=host),
-            call(mock_flask_app_for_run, registration_type=platform),
+            call(job_app, registration_type=host),
+            call(job_app, registration_type=platform),
         ]
     )
-    m3.assert_called_once_with(mock_flask_app_for_run, registration_type=host)
-    m60.assert_called_once_with(mock_flask_app_for_run)
-    m30.assert_called_once_with(mock_flask_app_for_run)
+    m3.assert_called_once_with(job_app, registration_type=host)
+    m60.assert_called_once_with(job_app)
+    m30.assert_called_once_with(job_app)
 
 
 def test_run_creates_app_when_none(mocker, mock_flask_app_for_run):

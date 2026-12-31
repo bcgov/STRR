@@ -36,6 +36,8 @@ from strr_api.services.application_service import RENEWAL_FINISHED_STATES
 from strr_api.services.email_service import EmailService
 from strr_api.services.events_service import Events
 from strr_api.services.events_service import EventsService
+from strr_api.services.flags import flags
+from strr_api.services.flags import RENEWAL_GRACE_PERIOD
 from strr_api.utils.date_util import DateUtil
 from strr_api.utils.renewal_window import RenewalWindow
 
@@ -275,9 +277,10 @@ def send_thirty_days_reminder_for_strata_hotels(app):
 
 def run(app: Flask = None):
     """Run the renewal reminder job."""
+    if app is None:
+        app = create_app()
     try:
-        if not app:
-            app = create_app()
+        flags.init_app(app, (RENEWAL_GRACE_PERIOD,))
         with app.app_context():
             app.logger.info("Starting renewal reminder job")
             send_forty_days_reminder(app, registration_type=Registration.RegistrationType.HOST)
@@ -293,3 +296,5 @@ def run(app: Flask = None):
     except Exception as err:  # pylint: disable=broad-except
         app.logger.error(f"Unexpected error: {str(err)}")
         app.logger.error(traceback.format_exc())
+    finally:
+        flags.close(app)

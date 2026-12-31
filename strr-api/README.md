@@ -75,6 +75,20 @@ Cloud Run always takes the IAM path, including when a test configuration is sele
 
 The helper retains its Apache 2.0 license; see `LICENSE-APACHE` and its source header.
 
+## Backend feature flags
+
+Define flag keys in `strr_api/services/flags.py` and add their default values to
+`tests/python-test-utils/src/strr_test_utils/flags.json` at the repository root.
+Pass only the keys the service uses to `flags.init_app(app, (RENEWAL_GRACE_PERIOD,))`.
+Inside the Flask app context, use `flags.is_on(RENEWAL_GRACE_PERIOD)` for a boolean
+or `flags.value(key, user=user, account_id=account_id)` for a variation.
+Missing keys and interrupted streams leave features off. Pass `td=ld` in tests
+to use the shared offline fixture.
+
+Skip initialization during migrations. With Gunicorn `--preload`, call the
+initialized client's `postfork()` and register its listeners in each worker.
+Call `flags.close(app)` when the worker or job exits, never after each request.
+
 ## How to Contribute
 
 If you would like to contribute, please see our [CONTRIBUTING](./CONTRIBUTING.md) guidelines.

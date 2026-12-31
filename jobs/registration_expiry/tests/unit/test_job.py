@@ -2,10 +2,13 @@
 
 import logging
 from datetime import datetime
+from functools import partial
 from unittest.mock import MagicMock, patch
 
 import pytest
+from ldclient.integrations.test_data import TestData as FlagData
 from strr_api.enums.enum import RegistrationStatus
+from strr_api.services.flags import RENEWAL_GRACE_PERIOD, flags
 
 from registration_expiry.job import (
     create_app,
@@ -103,18 +106,19 @@ def test_update_status_logs_on_rental_processing_error(mocker, job_app, caplog):
     assert "Unexpected error" in caplog.text
 
 
-def test_run_invokes_update_status_job(mocker):
-    mock_app = MagicMock()
-    cm = MagicMock()
-    cm.__enter__ = MagicMock(return_value=None)
-    cm.__exit__ = MagicMock(return_value=False)
-    mock_app.app_context.return_value = cm
-
-    mocker.patch("registration_expiry.job.create_app", return_value=mock_app)
+@pytest.mark.parametrize("enabled", [False, True])
+def test_run_invokes_update_status_job(mocker, job_app, enabled, caplog):
+    data = FlagData.data_source()
+    data.update(data.flag(RENEWAL_GRACE_PERIOD).variation_for_all(enabled))
+    mocker.patch.object(flags, "init_app", partial(flags.init_app, td=data))
+    mocker.patch("registration_expiry.job.create_app", return_value=job_app)
     mock_update = mocker.patch(
         "registration_expiry.job.update_status_for_registration_expired_applications"
     )
 
-    run()
+    with caplog.at_level(logging.INFO):
+        run()
 
-    mock_update.assert_called_once_with(mock_app)
+    mock_update.assert_called_once_with(job_app)
+    assert f"startup {RENEWAL_GRACE_PERIOD}={enabled}" in caplog.text
+    assert "featureflags" not in job_app.extensions
