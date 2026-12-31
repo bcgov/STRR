@@ -1,6 +1,7 @@
 import json
 import os
 
+from strr_api.enums.enum import ErrorMessage
 from strr_api.schemas import utils
 
 REGISTRATION_SCHEMA = "registration"
@@ -19,6 +20,22 @@ STRATA_HOTEL_REGISTRATION_REQUEST = os.path.join(
 def test_get_host_registration_schema():
     schema_store = utils.get_schema(f"{REGISTRATION_SCHEMA}.json")
     assert schema_store is not None
+
+
+def test_validate_hides_unexpected_schema_errors(mocker):
+    mocker.patch.object(utils, "validate_schema", side_effect=ValueError("internal schema details"))
+
+    valid, errors = utils.validate({}, "real_time_validation")
+
+    assert not valid
+    assert errors == [{"message": ErrorMessage.PROCESSING_ERROR.value}]
+
+
+def test_validate_keeps_required_field_errors():
+    valid, errors = utils.validate({}, "real_time_validation")
+
+    assert not valid
+    assert any("identifier" in error["message"] for error in errors)
 
 
 def test_validate_host_registration_schema_valid():

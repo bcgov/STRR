@@ -3,6 +3,8 @@
 from http import HTTPStatus
 from unittest.mock import patch
 
+import pytest
+
 from tests.integration.helpers import assert_status, assert_unauthenticated_returns_401_for_protected_prefix
 
 
@@ -32,6 +34,19 @@ def test_validate_permit_v1_ok(mock_val, client, headers_public_user):
         headers=headers_public_user(account_id=None),
     )
     assert rv.status_code == HTTPStatus.OK
+
+
+@pytest.mark.parametrize("path", ["/permits/:validatePermit", "/v1/permits/:validatePermit"])
+@patch("strr_api.resources.validation.ValidationService.validate_permit")
+def test_validate_permit_returns_string_as_json(mock_val, client, headers_public_user, path):
+    identifier = "<b>Invalid permit</b>"
+    mock_val.return_value = (identifier, HTTPStatus.BAD_REQUEST)
+
+    rv = client.post(path, json={"identifier": identifier}, headers=headers_public_user(account_id=None))
+
+    assert_status(rv, HTTPStatus.BAD_REQUEST)
+    assert rv.mimetype == "application/json"
+    assert rv.get_json() == identifier
 
 
 def test_validate_permit_legacy_real_service_ok(client, headers_public_user, serializable_host_registration):

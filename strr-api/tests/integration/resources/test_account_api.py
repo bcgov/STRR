@@ -40,6 +40,20 @@ def test_search_accounts_ok_shape_and_name_param(mock_search, client, headers_st
     assert data["orgs"][0]["name"] == "SearchCo"
 
 
+@patch("strr_api.resources.account.AuthService.search_accounts")
+def test_search_accounts_returns_string_as_json(mock_search, client, headers_strr_examiner):
+    name = "<b>Café & Co</b>"
+    mock_search.return_value = name
+    headers = headers_strr_examiner()
+    headers["Accept"] = "text/html"
+
+    rv = client.get("/accounts/search", query_string={"name": name}, headers=headers)
+
+    assert_status(rv, HTTPStatus.OK)
+    assert rv.mimetype == "application/json"
+    assert rv.get_json() == name
+
+
 def test_search_accounts_missing_name_bad_request(client, headers_strr_examiner):
     rv = client.get("/accounts/search", headers=headers_strr_examiner())
     assert_status(rv, HTTPStatus.BAD_REQUEST)
