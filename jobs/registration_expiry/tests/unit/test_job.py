@@ -39,7 +39,7 @@ def test_update_status_expires_rentals_and_saves_event(mocker, job_app):
     rental.save = MagicMock()
 
     mocker.patch(
-        "registration_expiry.job.DateUtil.as_legislation_timezone",
+        "registration_expiry.job.DateUtil.now_as_legislation_timezone",
         return_value=datetime(2025, 6, 1, 12, 0, 0),
     )
 
@@ -61,7 +61,7 @@ def test_update_status_expires_rentals_and_saves_event(mocker, job_app):
 
 def test_update_status_no_rentals(mocker, job_app, caplog):
     mocker.patch(
-        "registration_expiry.job.DateUtil.as_legislation_timezone",
+        "registration_expiry.job.DateUtil.now_as_legislation_timezone",
         return_value=datetime(2025, 1, 1),
     )
 
@@ -84,7 +84,7 @@ def test_update_status_logs_on_rental_processing_error(mocker, job_app, caplog):
     rental.save = MagicMock(side_effect=RuntimeError("db error"))
 
     mocker.patch(
-        "registration_expiry.job.DateUtil.as_legislation_timezone",
+        "registration_expiry.job.DateUtil.now_as_legislation_timezone",
         return_value=datetime(2025, 1, 1),
     )
 

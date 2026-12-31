@@ -101,7 +101,7 @@ from strr_api.services.events_service import EventsService
 from strr_api.services.gcp_storage_service import GCPStorageService
 from strr_api.services.snapshot_service import SnapshotService
 from strr_api.services.user_service import UserService
-from strr_api.utils.date_util import DateUtil
+from strr_api.utils.noc_period import get_noc_period
 
 logger = logging.getLogger("api")
 
@@ -1274,11 +1274,8 @@ class RegistrationService:
         notice_of_consideration = RegistrationNoticeOfConsideration()
         notice_of_consideration.content = content
         notice_of_consideration.registration_id = registration.id
-        notice_of_consideration.start_date = datetime.combine(
-            DateUtil.now_as_legislation_timezone() + timedelta(days=1), time(0, 1, 0)
-        )
-        days = current_app.config.get("NOC_EXPIRY_DAYS", 8)
-        notice_of_consideration.end_date = notice_of_consideration.start_date + timedelta(days=int(days))
+        days = int(current_app.config.get("NOC_EXPIRY_DAYS", 8))
+        notice_of_consideration.start_date, notice_of_consideration.end_date = get_noc_period(days)
         notice_of_consideration.save()
 
         reviewer_id = reviewer.id if reviewer else None

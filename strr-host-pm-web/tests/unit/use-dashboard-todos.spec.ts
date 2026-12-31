@@ -203,7 +203,7 @@ describe('NOC Todo', () => {
 
   it('does not add a todo when nocStatus is null', () => {
     mockRegistration.value = { ...mockHostRegistration, nocStatus: null as any }
-    mockPermitDetails.value = { nocEndDate: new Date('2025-10-18') }
+    mockPermitDetails.value = { nocEndDate: new Date('2025-10-19T06:59:59Z') }
     const { todos, addNocTodo } = useDashboardTodos()
     addNocTodo()
     expect(todos.value).toHaveLength(0)
@@ -211,7 +211,7 @@ describe('NOC Todo', () => {
 
   it('adds NOC todo when nocStatus is NOC_EXPIRED', () => {
     mockRegistration.value = { ...mockHostRegistration, nocStatus: RegistrationNocStatus.NOC_EXPIRED }
-    mockPermitDetails.value = { nocEndDate: new Date('2025-10-18') }
+    mockPermitDetails.value = { nocEndDate: new Date('2025-10-19T06:59:59Z') }
     const { todos, addNocTodo } = useDashboardTodos()
     addNocTodo()
     expect(todos.value).toHaveLength(1)
@@ -222,7 +222,7 @@ describe('NOC Todo', () => {
 
   it('NOC todo when nocStatus is NOC_PENDING', () => {
     mockRegistration.value = { ...mockHostRegistration, nocStatus: RegistrationNocStatus.NOC_PENDING }
-    mockPermitDetails.value = { nocEndDate: new Date('2025-10-18') }
+    mockPermitDetails.value = { nocEndDate: new Date('2025-10-19T06:59:59Z') }
     const { todos, addNocTodo } = useDashboardTodos()
     addNocTodo()
     expect(todos.value).toHaveLength(1)

@@ -428,6 +428,11 @@ def _get_jinja_template(template_type: str) -> Template:
     return Template(filled_template, autoescape=True)
 
 
+def _format_vancouver_date(date_time: datetime) -> str:
+    """Return the Vancouver date of a time zone aware datetime, e.g. April 29, 2026."""
+    return date_time.astimezone(ZoneInfo("America/Vancouver")).strftime(DATE_FORMAT_LONG)
+
+
 def _extract_registration_noc_template_vars(
     registration: Registration, email_info
 ) -> tuple[str, str]:
@@ -445,7 +450,7 @@ def _extract_registration_noc_template_vars(
         )
         noc_content = getattr(noc, "content", "") or getattr(noc, "notice_of_consideration", "")
         if end_date := getattr(noc, "end_date", None):
-            noc_expiry_date = end_date.strftime(DATE_FORMAT_LONG)
+            noc_expiry_date = _format_vancouver_date(end_date)
     return noc_content or email_info.custom_content or "", noc_expiry_date
 
 
@@ -596,8 +601,8 @@ def _get_application_update_email_content(application, email_info, jinja_templat
     noc_sent_date = ""
     if noc := application.noc:
         noc_content = noc.content
-        noc_expiry_date = noc.end_date.strftime(DATE_FORMAT_LONG)
-        noc_sent_date = noc.creation_date.strftime(DATE_FORMAT_LONG)
+        noc_expiry_date = _format_vancouver_date(noc.end_date)
+        noc_sent_date = _format_vancouver_date(noc.creation_date)
     recipients = _get_email_recipients(app_dict)
     client_recipients = _get_client_recipients(app_dict)
     html_out = jinja_template.render(

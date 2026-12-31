@@ -124,6 +124,22 @@ describe('Computed Properties in Renewals', () => {
     expect(Number.isInteger(renewalDateCounter.value)).toBe(true)
   })
 
+  it.each([
+    ['6 pm, 4 days before', '2027-03-02T01:00:00Z', 4],
+    ['6 pm on the expiry date', '2027-03-06T01:00:00Z', 0],
+    ['the last second of the expiry date', '2027-03-06T06:59:59Z', 0],
+    ['midnight after the expiry date', '2027-03-06T07:00:00Z', -1]
+  ])('renewalDateCounter - counts Vancouver dates: %s', (_, now, days) => {
+    mockRegistration.value = { ...mockHostRegistration, expiryDate: '2027-03-05T23:59:59' as any }
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date(now))
+      expect(useRenewals().renewalDateCounter.value).toBe(days)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('renewalDateCounter - return a negative count when expiry is in the past', () => {
     const expiryDate = DateTime.now().minus({ days: 15 }).toISO()!
     mockRegistration.value = { ...mockHostRegistration, expiryDate: expiryDate as any }
