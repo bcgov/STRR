@@ -34,6 +34,7 @@
 """Tests to assure the approval service."""
 
 import json
+import logging
 import os
 from unittest.mock import MagicMock, patch
 
@@ -75,6 +76,21 @@ def test_extract_longitude_and_latitude():
 
 def test_extract_longitude_and_latitude_empty_features():
     assert ApprovalService.extract_longitude_and_latitude({"features": []}) == (None, None)
+
+
+def test_address_lookup_uses_token_without_logging_it(caplog, mocker):
+    service = "strr_api.services.approval_service"
+    with open(MOCK_GEOCODER_RESPONSE) as f:
+        mocker.patch(f"{service}.GeoCoderService.get_geocode_by_address", return_value=json.load(f))
+    token = "synthetic-address-lookup-token"
+    mocker.patch(f"{service}.requests.post").return_value.json.return_value = {"access_token": token}
+    get = mocker.patch(f"{service}.RestService.get")
+
+    with caplog.at_level(logging.INFO):
+        ApprovalService.getSTRDataForAddress("test address")
+
+    assert get.call_args.kwargs["token"] == token
+    assert token not in caplog.text
 
 
 def test_extract_longitude_and_latitude_bad_coordinate_length():
