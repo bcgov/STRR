@@ -19,7 +19,7 @@ flask-babel = "^4.0.0"
 gunicorn = "^22.0.0"
 pg8000 = "^1.31.2"
 structured-logging = { git = "https://github.com/bcgov/sbc-connect-common.git", subdirectory = "python/structured-logging", branch = "main" }
-strr-api = {git = "https://github.com/bcgov/STRR.git", rev = "6a3bbc8b788f70ff3f1b5d3beada093b9c3eb6c5", subdirectory = "strr-api"}
+strr-api = {git = "https://github.com/bcgov/STRR.git", rev = "d22ff11a147d5a28d589cd51949ba8e4b9484070", subdirectory = "strr-api"}
 nanoid = "^2.0.0"
 
 [tool.poetry.group.test.dependencies]

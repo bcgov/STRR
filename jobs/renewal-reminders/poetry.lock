@@ -4300,8 +4300,8 @@ weasyprint = "^70.0"
 [package.source]
 type = "git"
 url = "https://github.com/bcgov/STRR.git"
-reference = "6a3bbc8b788f70ff3f1b5d3beada093b9c3eb6c5"
-resolved_reference = "6a3bbc8b788f70ff3f1b5d3beada093b9c3eb6c5"
+reference = "d22ff11a147d5a28d589cd51949ba8e4b9484070"
+resolved_reference = "d22ff11a147d5a28d589cd51949ba8e4b9484070"
 subdirectory = "strr-api"
 
 [[package]]
@@ -4956,4 +4956,4 @@ test = ["pytest"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12.2,<3.15"
-content-hash = "a343f063d97fd081929a1f90f5449296a1b5e67f4ea4ed4d8e63c4755762d4f0"
+content-hash = "5f15d5afd31067affd22c942bba4b7cda6635d887721a1f8f2f851280f2182f3"
