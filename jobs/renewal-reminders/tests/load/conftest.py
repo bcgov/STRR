@@ -1,6 +1,4 @@
-from datetime import datetime
 from datetime import timedelta
-from datetime import timezone
 import logging
 import random
 import time
@@ -13,6 +11,7 @@ from strr_api.models import Application
 from strr_api.models import CustomerInteraction
 from strr_api.models import Registration
 from strr_api.models import User
+from strr_api.utils.date_util import DateUtil
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +46,7 @@ def setup_bulk_parents(request, session: Session, random_string, random_integer)
     session.add_all([user, customer])
     session.flush()
 
-    now = datetime.now(timezone.utc).date()
+    now = DateUtil.now_as_legislation_timezone().date()
     expiry_dates = []
 
     # Calculate distributions IF targets were passed in

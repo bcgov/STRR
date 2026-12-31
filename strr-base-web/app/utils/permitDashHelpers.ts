@@ -1,3 +1,5 @@
+import { daysUntilExpiry } from './date'
+
 export const setHeaderDetails = (
   status?: string | RegistrationStatus,
   expiryDate?: string,
@@ -80,8 +82,7 @@ export const setSideHeaderDetails = (
     }
 
     if (application?.registrationEndDate) {
-      // @ts-expect-error - registrationEndDate is an iso datetime string
-      const daysTillExpiry = dayCountdown(application.registrationEndDate)
+      const daysTillExpiry = daysUntilExpiry(application.registrationEndDate)
       if (daysTillExpiry >= 0) {
         sideDetailsList.push({
           label: t('label.daysToExpiry'),
