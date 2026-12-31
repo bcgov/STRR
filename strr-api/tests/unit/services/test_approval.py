@@ -84,12 +84,12 @@ def test_address_lookup_uses_token_without_logging_it(caplog, mocker):
         mocker.patch(f"{service}.GeoCoderService.get_geocode_by_address", return_value=json.load(f))
     token = "synthetic-address-lookup-token"
     mocker.patch(f"{service}.requests.post").return_value.json.return_value = {"access_token": token}
-    get = mocker.patch(f"{service}.RestService.get")
+    get = mocker.patch("strr_api.services.rest_service.requests.Session").return_value.get
 
-    with caplog.at_level(logging.INFO):
+    with caplog.at_level(logging.DEBUG):
         ApprovalService.getSTRDataForAddress("test address")
 
-    assert get.call_args.kwargs["token"] == token
+    assert get.call_args.kwargs["headers"]["Authorization"] == f"Bearer {token}"
     assert token not in caplog.text
 
 

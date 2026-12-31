@@ -63,7 +63,6 @@ class RestService:
             data = json.dumps(data)
 
         current_app.logger.debug(f"Endpoint : {endpoint}")
-        current_app.logger.debug(f"headers : {headers}")
         response = None
         try:
             invoke_rest_method = getattr(requests, rest_method)
@@ -214,7 +213,6 @@ class RestService:
         headers = RestService._generate_headers(content_type, additional_headers, token, auth_header_type)
 
         current_app.logger.debug(f"Endpoint : {endpoint}")
-        current_app.logger.debug(f"headers : {headers}")
         session = requests.Session()
         if retry_on_failure:
             session.mount(endpoint, RETRY_ADAPTER)
