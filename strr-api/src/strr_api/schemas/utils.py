@@ -25,6 +25,8 @@ from jsonschema import Draft7Validator
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT7
 
+from strr_api.enums.enum import ErrorMessage
+
 logger = logging.getLogger("api")
 
 BASE_URI = "https://strr.gov.bc.ca/.well_known/schemas"
@@ -125,7 +127,8 @@ def validate(json_data: dict, schema_name: str) -> [bool, []]:
                     }
                 )
             return is_valid, errors
-    except Exception as e:
-        return False, [{"message": str(e)}]
+    except Exception:
+        logger.exception("Could not validate request against schema %s", schema_name)
+        return False, [{"message": ErrorMessage.PROCESSING_ERROR.value}]
 
     return is_valid, []
